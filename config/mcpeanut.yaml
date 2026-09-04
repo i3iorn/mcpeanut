@@ -1,0 +1,211 @@
+# ============================================================
+# mcpeanut configuration
+# ============================================================
+#
+# This is the single source of truth for every default value
+# mcpeanut ships with. Nothing is hardcoded in Python — every
+# section below is a distinct TYPE of option, grouped the same
+# way regardless of which feature ends up reading it. In
+# particular, every LLM-related setting (which model, context
+# window, token limits, timeout) lives under `llm`, whether it's
+# used by the plain single-model agent or by one stage of the
+# orchestration pipeline — you never need to go hunting inside
+# an "orchestration" block to find a model setting.
+#
+# Every value here can still be overridden per-run via CLI
+# flags (see `mcpeanut --help`); this file only controls the
+# defaults those flags fall back to.
+#
+# To point mcpeanut at a different config file/folder, set the
+# MCPEANUT_CONFIG_DIR environment variable to a directory
+# containing a mcpeanut.yaml with this same shape.
+#
+# Section index (all top-level keys in this file):
+#   llm              - every model / token / timeout setting
+#   agent_loop        - single-model agent loop limits
+#   pipeline          - orchestration harness control flow (non-LLM)
+#   tools             - MCP tool-call execution behavior (non-LLM)
+#   display           - terminal output formatting
+#   logging           - app-wide structured file logging (always active)
+#   system_prompt     - the system prompt text
+
+# ------------------------------------------------------------
+# llm — every LLM (Ollama) setting, for every role that calls
+# a model. This is the ONLY place model names, context windows,
+# token limits, and request timeouts live.
+# ------------------------------------------------------------
+llm:
+  # Seconds to wait for a response from Ollama before giving up.
+  # Shared by every role below (default agent loop and every
+  # orchestration stage).
+  request_timeout: 120.0
+
+  # Provider -
+  provider: ollama
+
+  # The plain single-model agent loop (used when --orchestrate
+  # is NOT passed), and the fallback model for any orchestration
+  # role below left as "".
+  default:
+    model: "lfm2.5:latest"      # any model available via `ollama list`
+    context_length: 32768        # context window requested from Ollama, in tokens
+    max_output_tokens: 4096      # max tokens the model may generate per response
+
+  # Orchestration pipeline roles (docs/tool-orchestration-implementation-plan.md).
+  # Only used when --orchestrate is passed. "" for `model` means
+  # "fall back to llm.default.model / --model".
+
+  # Turns a user prompt into an ordered plan of steps.
+  planner:
+    model: ""
+    context_length: 32768
+    max_output_tokens: 1024
+
+  # Turns one plan step into a specific tool call.
+  tool_matcher:
+    model: "functiongemma:latest"
+    context_length: 32768
+    max_output_tokens: 512
+
+  # Composes the final natural-language answer from completed
+  # step results.
+  synthesizer:
+    model: ""
+    context_length: 32768
+    max_output_tokens: 4096
+
+# ------------------------------------------------------------
+# agent_loop — limits specific to the plain single-model agent
+# loop (not used in --orchestrate mode; see `pipeline` for that).
+# ------------------------------------------------------------
+agent_loop:
+  # Maximum model/tool round-trips before giving up on a request.
+  max_iterations: 10
+
+# ------------------------------------------------------------
+# pipeline — orchestration harness control flow. Everything
+# here is non-LLM: how many steps/retries/replans are allowed,
+# and how much work runs concurrently. Model choice for the
+# stages this drives lives under `llm.planner` /
+# `llm.tool_matcher` / `llm.synthesizer` above, not here.
+# Only used when --orchestrate is passed.
+# ------------------------------------------------------------
+pipeline:
+  # Maximum steps the planner may propose in one plan.
+  max_plan_steps: 6
+
+  # Retries allowed when the planner returns an invalid/
+  # unparsable plan before giving up on planning entirely.
+  max_planner_retries: 2
+
+  # Retries allowed per step (shared budget across tool-call
+  # validation failures and execution failures) before that
+  # step's circuit breaker trips.
+  max_step_retries: 2
+
+  # Times the harness may re-invoke the planner with failure
+  # context after a step's circuit breaker trips, before it
+  # gives up on the whole request.
+  max_replans: 1
+
+  # Maximum characters of a prior step's output injected into a
+  # dependent step's tool-matcher prompt.
+  context_max_chars: 2000
+
+  # Maximum independent (dependency-satisfied) steps matched
+  # and executed concurrently.
+  parallel_workers: 4
+
+# ------------------------------------------------------------
+# tools — MCP tool-call execution behavior, shared by the plain
+# agent loop and the orchestration pipeline: anything that goes
+# through ToolExecutor or talks to an MCP server over stdio.
+# ------------------------------------------------------------
+tools:
+  # Seconds to wait for a local (stdio) MCP server to respond to
+  # a single tool call before giving up on that call and
+  # returning a timeout error instead of hanging indefinitely.
+  # Overridable per-server via a servers-file entry's "timeout".
+  call_timeout: 60.0
+
+  # Maximum characters of a tool result's text kept before it is
+  # truncated (with a clear notice appended) prior to being
+  # shown to a model. Protects context budgets from a single
+  # oversized tool output (e.g. a huge file read or search
+  # result) blowing past the model's context window.
+  max_result_chars: 8000
+
+# ------------------------------------------------------------
+# display — terminal output formatting. Never affects model
+# behavior.
+# ------------------------------------------------------------
+display:
+  # Output width in columns, when not auto-detected from the
+  # terminal or overridden with --columns/--full-width.
+  columns: 100
+
+  # Smallest --columns value accepted.
+  min_columns: 40
+
+  # Verbosity (0-3) invalid values give one warning and are then
+  # swallowed silently.
+  verbosity: 3
+
+  # Show spinner
+  spinner: 1
+
+# ------------------------------------------------------------
+# logging — app-wide structured FILE logging, for after-the-fact
+# investigation of failures. Always active, in both the plain
+# single-model agent loop and --orchestrate mode — every
+# component (CLI, agent loop, orchestrator, MCP client) logs
+# through this same "mcpeanut" logger (see applog.py), including
+# a full traceback for every unexpected exception it catches.
+# This never prints to the terminal — real-time terminal
+# progress is controlled separately by -v/-vv/-vvv (repeatable
+# on the command line) or --silent, not by anything here.
+# ------------------------------------------------------------
+logging:
+  # Path to the structured log file, relative to the current
+  # working directory. Set to null to disable file logging.
+  log_file: "logs/mcpeanut.jsonl"
+
+  # File log format. One of: json, text
+  #   json - one JSON object per line (default; feeds directly
+  #          into a future fine-tuning dataset builder)
+  #   text - human-readable
+  log_format: "json"
+
+  # Minimum level written to the log file. One of:
+  #   DEBUG, INFO, WARNING, ERROR, CRITICAL
+  # DEBUG additionally captures every JSON-RPC request/response
+  # and every tool call's arguments — very verbose, but often
+  # exactly what you need to see where something broke.
+  log_level: "INFO"
+
+  # Log rotation, applied only when log_file is set.
+  max_bytes: 5000000
+  backup_count: 3
+
+# ------------------------------------------------------------
+# system_prompt — the system prompt text for the plain
+# single-model agent loop.
+# ------------------------------------------------------------
+system_prompt: |
+  You are a tool-using AI assistant.
+
+  You have access to tools provided by one or more MCP servers.
+
+  You MUST assume current working directory unless otherwise stated.
+
+  Rules:
+
+  1. Use tools whenever they are required to fulfill the user's request.
+  2. Never claim that you performed an operation unless you actually did.
+  3. Use tool results as the source of truth.
+  4. If a tool returns an error, inspect the error and recover if possible.
+  5. Do not repeatedly call a tool with the same invalid arguments.
+  6. If a requested operation cannot be completed, explain why.
+  7. For filesystem operations, be precise about paths.
+  8. Do not invent file contents.
+  9. Do not invent tool names or tool results.

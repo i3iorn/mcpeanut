@@ -79,11 +79,11 @@ class MCPServerManager:
             except Exception as exc:
 
                 _logger.exception(
-                    "Failed to start/initialize MCP server '%s'", name
+                    "Failed to call/initialize MCP server '%s'", name
                 )
 
                 raise RuntimeError(
-                    f"Failed to start MCP server '{name}': {exc}"
+                    f"Failed to call MCP server '{name}': {exc}"
                 ) from exc
 
     def close(self, *, verbose: bool = True) -> None:

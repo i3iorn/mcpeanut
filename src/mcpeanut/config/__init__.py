@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Union
 
+from urlps import parse_url_local
+
 from . import _loader
 
 # ============================================================
@@ -131,7 +133,8 @@ class RemoteServerConfig:
     """A remote MCP server, reached over HTTP."""
 
     name: str
-    url: str
+    host: str
+    port: int
     headers: dict[str, str] = field(default_factory=dict)
     timeout: float = 30.0
 
@@ -142,7 +145,7 @@ class RemoteServerConfig:
                 "Remote server config requires a non-empty name."
             )
 
-        if not self.url.strip():
+        if not self.host.strip():
             raise ValueError(
                 f"Remote server '{self.name}' requires a url."
             )
@@ -256,9 +259,11 @@ def _server_config_from_dict(
                 "has invalid 'headers' (expected an object)."
             )
 
+        url = parse_url_local(entry.get("url", ""))
         return RemoteServerConfig(
             name=str(entry.get("name", "")),
-            url=str(entry.get("url", "")),
+            host=url.host,
+            port=url.port,
             headers={str(k): str(v) for k, v in headers.items()},
             timeout=float(entry.get("timeout", 30.0)),
         )

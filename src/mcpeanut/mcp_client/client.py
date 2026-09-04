@@ -5,6 +5,7 @@ import sys
 import threading
 from typing import Any
 
+from .transport.tcp import TCPTransport
 from ..logging import get_logger
 from ..config import ServerConfig, StdioServerConfig, RemoteServerConfig
 from .tool_result import MCPToolResult
@@ -48,9 +49,9 @@ class MCPClient:
 
         elif isinstance(config, RemoteServerConfig):
 
-            transport = HttpTransport(
-                url=config.url,
-                headers=config.headers,
+            transport = TCPTransport(
+                host=config.host,
+                port=config.port,
                 timeout=config.timeout,
             )
 

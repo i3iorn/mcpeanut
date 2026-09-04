@@ -1,4 +1,6 @@
-from mcpeanut.agent import run_agent, ToolRegistry
+from mcpeanut.agent import Agent, ToolRegistry
+from mcpeanut.agent.ollama_client import OllamaClient, OllamaConfig
+from mcpeanut.agent.runner import AgentConfig
 from mcpeanut.mcp_client import MCPToolCaller
 from mcpeanut.orchestration import Orchestrator
 
@@ -22,16 +24,26 @@ class AgentRunner:
         self.max_output_tokens = max_output_tokens
         self.orchestrator = orchestrator
 
+        ollama = OllamaClient(
+            OllamaConfig(
+                model=model,
+                context_length=context_length,
+                max_output_tokens=max_output_tokens
+            )
+        )
+
+        config = AgentConfig(
+            max_iterations=max_iterations,
+        )
+
+        self.agent = Agent(
+            ollama=ollama,
+            tools=tools,
+            mcp=mcp,
+            config=config,
+        )
+
     def run(self, prompt: str) -> str:
         if self.orchestrator is not None:
             return self.orchestrator.run(prompt).answer
-
-        return run_agent(
-            model=self.model,
-            prompt=prompt,
-            mcp=self.mcp,
-            tools=self.tools,
-            max_iterations=self.max_iterations,
-            context_length=self.context_length,
-            max_output_tokens=self.max_output_tokens,
-        )
+        return self.agent.run(prompt)

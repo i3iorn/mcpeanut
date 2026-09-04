@@ -1,3 +1,4 @@
-"""Ollama + MCP CLI."""
+"""MCP CLI agent."""
 from mcpeanut.cli import main
-main()
+
+__all__ = ["main"]

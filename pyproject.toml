@@ -11,6 +11,7 @@ dependencies = [
     "docstring-parser>=0.16",
     "ollama>=0.4",
     "PyYAML>=6.0",
+    "wcwidth>=0.2",
 ]
 
 [project.scripts]

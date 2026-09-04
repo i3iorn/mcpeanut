@@ -49,9 +49,9 @@ class MCPClient:
 
         elif isinstance(config, RemoteServerConfig):
 
-            transport = TCPTransport(
-                host=config.host,
-                port=config.port,
+            transport = HttpTransport(
+                url=config.url,
+                headers=config.headers,
                 timeout=config.timeout,
             )
 

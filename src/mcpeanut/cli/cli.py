@@ -7,7 +7,7 @@ from .interactive_shell import interactive_shell
 from .parser import build_parser
 from mcpeanut.agent import run_agent
 from ..agent.tools import ToolRegistry
-from ..config import CLI_COLUMNS, MIN_COLUMNS, VERBOSITY
+from ..config import CLI_COLUMNS, MIN_COLUMNS
 from ..feedback.file_sink import FileFeedbackSink
 from mcpeanut.logging import get_logger
 from ..logging.configure import configure_app_logging
@@ -121,8 +121,9 @@ def main() -> int:
                     )
                     return 1
 
-                output.v1(
-                    f"Wrote tool definitions to {args.tools_json}"
+                output.verbosity(
+                    1,
+                    f"Wrote tool definitions to {args.tools_json}",
                 )
 
             return 0
@@ -131,7 +132,7 @@ def main() -> int:
 
         if args.orchestrate:
 
-            output.v1("Orchestration pipeline enabled.")
+            output.verbosity(1, "Orchestration pipeline enabled.")
 
             orchestrator = Orchestrator(
                 default_model=args.model,

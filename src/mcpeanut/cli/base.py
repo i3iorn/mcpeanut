@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-from urlps import parse_url
 
 from ..config import (
     LoggingConfig,
@@ -102,13 +101,10 @@ def _build_server_configs(
                 f"--remote must be NAME=URL, got: {entry!r}"
             )
 
-        url_parsed = parse_url(url)
-
         configs.append(
             RemoteServerConfig(
                 name=name.strip(),
-                host=url_parsed.host,
-                port=url_parsed.port
+                url=url.strip(),
             )
         )
 

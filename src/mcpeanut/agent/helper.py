@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from .tools import ToolRegistry
 from .agent import Agent
 from .config import AgentConfig
-from .providers.ollama_client import OllamaClient, OllamaConfig
+from .providers import ModelSettings, create_provider
+from .tools import ToolRegistry
 from ..mcp_client import MCPToolCaller
 
 
@@ -15,28 +15,24 @@ def run_agent(
     max_iterations: int,
     context_length: int,
     max_output_tokens: int,
+    provider: str,
 ) -> str:
-    """Run an MCPeanut agent."""
+    """Run an MCPeanut agent for a single prompt."""
 
-    ollama = OllamaClient(
-        OllamaConfig(
+    client = create_provider(
+        provider,
+        ModelSettings(
             model=model,
             context_length=context_length,
-            max_output_tokens=max_output_tokens
-        )
-    )
-
-    config = AgentConfig(
-        max_iterations=max_iterations,
+            max_output_tokens=max_output_tokens,
+        ),
     )
 
     agent = Agent(
-        provider=ollama,
+        provider=client,
         tools=tools,
         mcp=mcp,
-        config=config,
+        config=AgentConfig(max_iterations=max_iterations),
     )
 
-    return agent.run(
-        prompt
-    )
+    return agent.run(prompt)

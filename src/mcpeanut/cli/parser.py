@@ -33,16 +33,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         default=DEFAULT_PROVIDER,
+        metavar="NAME",
         help=(
-            f"Provider such as Ollama"
-        )
+            "Model backend to run every model call through "
+            f"(default: {DEFAULT_PROVIDER}). Pass an unknown "
+            "name to see the ones available."
+        ),
     )
 
     parser.add_argument(
         "--model",
         default=DEFAULT_MODEL,
         help=(
-            f"Ollama model "
+            f"Model name, as the selected --provider spells it "
             f"(default: {DEFAULT_MODEL})"
         ),
     )

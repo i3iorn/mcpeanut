@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from ..agent.providers.ollama_client import OllamaClient, OllamaConfig
+from ..agent.providers import ModelSettings, create_provider
 from ..agent.tools import ToolCall, ToolExecutor, ToolRegistry
 from ..logging import get_logger, get_run_id, run_context
 from ..mcp_client.tool_caller import MCPToolCaller
-from ..config import OrchestrationConfig
+from ..config import DEFAULT_PROVIDER, OrchestrationConfig
 from .context import RunContext
 from .models import (
     CircuitBreakerTripped,
@@ -40,12 +40,14 @@ class Orchestrator:
         mcp: MCPToolCaller,
         tools: ToolRegistry,
         config: OrchestrationConfig,
+        provider: str = DEFAULT_PROVIDER,
         context_length: int | None = None,
         training_examples_path: str | None = None,
     ) -> None:
 
         self.tools = tools
         self.config = config
+        self.provider = provider
 
         self.training_example_writer = (
             ToolMatcherTrainingWriter(training_examples_path)
@@ -53,36 +55,39 @@ class Orchestrator:
             else None
         )
 
-        # Constructed directly for now; Stage 3 routes these three
-        # through the provider factory so --provider is honoured.
-        self.planner_client = OllamaClient(
-            OllamaConfig(
+        # All three stages run on the same provider; only the
+        # model and token budgets differ per role.
+        self.planner_client = create_provider(
+            provider,
+            ModelSettings(
                 model=config.resolved_planner_model(default_model),
                 context_length=(
                     context_length or config.planner_context_length
                 ),
                 max_output_tokens=config.planner_max_output_tokens,
-            )
+            ),
         )
 
-        self.tool_matcher_client = OllamaClient(
-            OllamaConfig(
+        self.tool_matcher_client = create_provider(
+            provider,
+            ModelSettings(
                 model=config.resolved_tool_matcher_model(default_model),
                 context_length=(
                     context_length or config.tool_matcher_context_length
                 ),
                 max_output_tokens=config.tool_matcher_max_output_tokens,
-            )
+            ),
         )
 
-        self.synthesizer_client = OllamaClient(
-            OllamaConfig(
+        self.synthesizer_client = create_provider(
+            provider,
+            ModelSettings(
                 model=config.resolved_synthesizer_model(default_model),
                 context_length=(
                     context_length or config.synthesizer_context_length
                 ),
                 max_output_tokens=config.synthesizer_max_output_tokens,
-            )
+            ),
         )
 
         self.planner = Planner(

@@ -6,6 +6,7 @@ from .config_command import run_config_command
 from .interactive_shell import interactive_shell
 from .parser import build_parser
 from mcpeanut.agent import run_agent
+from ..agent.providers import available_providers
 from ..agent.tools import ToolRegistry
 from ..config import CLI_COLUMNS, MIN_COLUMNS
 from ..feedback.file_sink import FileFeedbackSink
@@ -43,6 +44,15 @@ def main() -> int:
     if args.columns < MIN_COLUMNS:
         parser.error(
             f"--columns must be at least {MIN_COLUMNS}."
+        )
+
+    # Checked here rather than with argparse `choices`, which
+    # would force the provider registry to be built while the
+    # parser is being constructed.
+    if args.provider.strip().lower() not in available_providers():
+        parser.error(
+            f"Unknown --provider {args.provider!r}. Available: "
+            + ", ".join(available_providers())
         )
 
     logging_config = _build_logging_config(args)
@@ -140,6 +150,7 @@ def main() -> int:
                 mcp=mcp,
                 tools=tools,
                 config=_build_orchestration_config(args, logging_config),
+                provider=args.provider,
             )
 
         # ----------------------------------------------------
@@ -159,6 +170,7 @@ def main() -> int:
                     max_iterations=args.max_iterations,
                     context_length=args.context_length,
                     max_output_tokens=args.max_output_tokens,
+                    provider=args.provider,
                 )
 
             output.response(
@@ -182,6 +194,7 @@ def main() -> int:
             max_output_tokens=args.max_output_tokens,
             columns=args.columns,
             show_banner=not args.no_banner and not args.silent,
+            provider=args.provider,
             orchestrator=orchestrator,
             feedback_sink=sink
         )

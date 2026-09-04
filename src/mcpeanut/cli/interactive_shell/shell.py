@@ -16,6 +16,7 @@ def interactive_shell(
     max_output_tokens: int,
     columns: int,
     show_banner: bool,
+    provider: str,
     orchestrator: Orchestrator | None = None,
     feedback_sink: FeedbackSink | None = None,
 ) -> None:
@@ -28,6 +29,7 @@ def interactive_shell(
         context_length=context_length,
         max_output_tokens=max_output_tokens,
         orchestrator=orchestrator,
+        provider=provider,
     )
 
     commands = CommandHandler(

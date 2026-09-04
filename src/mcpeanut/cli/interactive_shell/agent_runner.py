@@ -1,7 +1,6 @@
-from mcpeanut.agent import ToolRegistry
-from mcpeanut.agent import Agent
+from mcpeanut.agent import Agent, ToolRegistry
 from mcpeanut.agent.config import AgentConfig
-from mcpeanut.agent.providers.ollama_client import OllamaClient, OllamaConfig
+from mcpeanut.agent.providers import ModelSettings, create_provider
 from mcpeanut.mcp_client import MCPToolCaller
 from mcpeanut.orchestration import Orchestrator
 
@@ -16,6 +15,7 @@ class AgentRunner:
         context_length: int,
         max_output_tokens: int,
         orchestrator: Orchestrator | None,
+        provider: str,
     ):
         self.model = model
         self.mcp = mcp
@@ -24,26 +24,22 @@ class AgentRunner:
         self.context_length = context_length
         self.max_output_tokens = max_output_tokens
         self.orchestrator = orchestrator
+        self.provider = provider
 
-        # Constructed directly for now; Stage 3 routes this
-        # through the provider factory so --provider is honoured.
-        model_provider = OllamaClient(
-            OllamaConfig(
+        model_provider = create_provider(
+            provider,
+            ModelSettings(
                 model=model,
                 context_length=context_length,
                 max_output_tokens=max_output_tokens,
-            )
-        )
-
-        config = AgentConfig(
-            max_iterations=max_iterations,
+            ),
         )
 
         self.agent = Agent(
             provider=model_provider,
             tools=tools,
             mcp=mcp,
-            config=config,
+            config=AgentConfig(max_iterations=max_iterations),
         )
 
     def run(self, prompt: str) -> str:

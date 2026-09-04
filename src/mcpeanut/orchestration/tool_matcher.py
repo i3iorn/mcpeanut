@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+from ..agent.ollama_client import OllamaClient, OllamaToolCall
+from .models import PlanStep
+from ..logging import get_logger
+from ..presentation import output
+
+_TOOL_MATCHER_SYSTEM_PROMPT = """
+You are a tool-calling assistant. Given one step of a larger
+plan (and, if provided, context from earlier steps), call
+exactly one tool that accomplishes this step. Do not respond
+with plain text — always use a tool call.
+""".strip()
+
+_logger = get_logger("tool_matcher")
+
+
+class ToolMatcher:
+    """
+    Proposes a tool call for one plan step (Part 2.3, 2.5).
+
+    This is deliberately a single-shot proposer: the retry loop
+    that re-asks with correction feedback (validation failures
+    AND execution failures share one budget) lives on the
+    orchestrator, which owns the growing message history for a
+    step across attempts.
+    """
+
+    def __init__(
+        self,
+        ollama: OllamaClient
+    ) -> None:
+
+        self.ollama = ollama
+
+    def initial_messages(
+        self,
+        step: PlanStep,
+        *,
+        context_text: str,
+    ) -> list[dict]:
+
+        user_content = f"Step: {step.description}"
+
+        if context_text:
+            user_content = f"{context_text}\n\n{user_content}"
+
+        return [
+            {
+                "role": "system",
+                "content": _TOOL_MATCHER_SYSTEM_PROMPT,
+            },
+            {
+                "role": "user",
+                "content": user_content,
+            },
+        ]
+
+    def propose(
+        self,
+        step: PlanStep,
+        tools_ollama_schema: list[dict],
+        messages: list[dict],
+        *,
+        attempt: int,
+        available_tool_names: list[str],
+    ) -> OllamaToolCall | None:
+        """
+        Ask the model for one tool call, appending its reply to
+        `messages` in place. Returns None if the model didn't
+        propose a tool call.
+        """
+
+        output.verbosity(3, 
+            f"Matcher prompt ({step.step_id}): "
+            f"{messages[-1]['content']}"
+        )
+
+        response = self.ollama.chat(
+            messages=messages,
+            tools=tools_ollama_schema,
+        )
+
+        messages.append(response.to_dict())
+
+        if response.has_tool_calls:
+            matcher_summary =[tc.name for tc in response.tool_calls]
+        else:
+            matcher_summary = response.content
+
+        output.verbosity(3, 
+            f"Matcher response ({step.step_id}): {matcher_summary}"
+        )
+
+        _logger.debug(
+            "Tool match attempt",
+            extra = { "tool_match_context": {
+                "step_id": step.step_id,
+                "attempt": attempt,
+                "available_tools": available_tool_names,
+                "model_output": (
+                    response.tool_calls[0].to_dict()
+                    if response.has_tool_calls
+                    else None
+                )}
+            }
+        )
+
+        if not response.has_tool_calls:
+            return None
+
+        return response.tool_calls[0]

@@ -1,0 +1,214 @@
+import json
+import sys
+from pathlib import Path
+
+from .config_command import run_config_command
+from .interactive_shell import interactive_shell
+from .parser import build_parser
+from ..agent import run_agent
+from ..agent.tools import ToolRegistry
+from ..config import CLI_COLUMNS, MIN_COLUMNS
+from ..feedback.file_sink import FileFeedbackSink
+from mcpeanut.logging import get_logger
+from ..logging.configure import configure_app_logging
+from ..mcp_client.server_manager import MCPServerManager
+from ..orchestration import Orchestrator
+from .base import _build_logging_config, _build_server_configs, _build_orchestration_config
+from mcpeanut.presentation import output
+
+_logger = get_logger(__name__)
+
+def main() -> int:
+
+    argv = sys.argv[1:]
+
+    # `mcpeanut config ...` is dispatched to its own small parser
+    # rather than folded into build_parser()'s positional `prompt`
+    # argument, which would otherwise conflict with a subcommand
+    # occupying the same first positional slot.
+    if argv and argv[0] == "config":
+        return run_config_command(argv[1:])
+
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.max_iterations <= 0:
+        parser.error(
+            "--max-iterations must be greater than 0."
+        )
+
+    if args.full_width:
+        args.columns = CLI_COLUMNS
+
+    if args.columns < MIN_COLUMNS:
+        parser.error(
+            f"--columns must be at least {MIN_COLUMNS}."
+        )
+
+    logging_config = _build_logging_config(args)
+    configure_app_logging(logging_config)
+
+    _logger.info(
+        "mcpeanut starting: mode=%s orchestrate=%s model=%s",
+        "one-shot" if args.prompt else "interactive",
+        args.orchestrate,
+        args.model,
+    )
+
+    server_configs = _build_server_configs(
+        args,
+        parser,
+    )
+
+    mcp = MCPServerManager(
+        server_configs
+    )
+
+    try:
+
+        # ----------------------------------------------------
+        # Start MCP
+        # ----------------------------------------------------
+
+        mcp.start()
+
+        # ----------------------------------------------------
+        # Get tools
+        # ----------------------------------------------------
+
+        mcp_tools = mcp.list_tools()
+
+        tools = ToolRegistry.from_mcp(
+            mcp_tools
+        )
+
+        # ----------------------------------------------------
+        # List tools and exit
+        # ----------------------------------------------------
+
+        if args.tools:
+
+            output.tools(
+                tools,
+                width=args.columns,
+            )
+
+            return 0
+
+        if args.tools_json:
+
+            # The exact same shape sent to the model (Ollama's
+            # tool-calling format), so this reflects reality
+            # rather than a separate hand-maintained view.
+            payload = json.dumps(
+                tools.to_ollama(),
+                indent=2,
+            )
+
+            if args.tools_json is True:
+                print(payload)
+            else:
+
+                try:
+                    Path(args.tools_json).write_text(
+                        payload,
+                        encoding="utf-8",
+                    )
+                except OSError as exc:
+                    output.error(
+                        f"Unable to write tool definitions to "
+                        f"'{args.tools_json}': {exc}"
+                    )
+                    return 1
+
+                output.v1(
+                    f"Wrote tool definitions to {args.tools_json}"
+                )
+
+            return 0
+
+        orchestrator = None
+
+        if args.orchestrate:
+
+            output.v1("Orchestration pipeline enabled.")
+
+            orchestrator = Orchestrator(
+                default_model=args.model,
+                mcp=mcp,
+                tools=tools,
+                config=_build_orchestration_config(args, logging_config),
+            )
+
+        # ----------------------------------------------------
+        # One-shot mode
+        # ----------------------------------------------------
+
+        if args.prompt:
+
+            if orchestrator is not None:
+                answer = orchestrator.run(args.prompt).answer
+            else:
+                answer = run_agent(
+                    model=args.model,
+                    prompt=args.prompt,
+                    mcp=mcp,
+                    tools=tools,
+                    max_iterations=args.max_iterations,
+                    context_length=args.context_length,
+                    max_output_tokens=args.max_output_tokens,
+                )
+
+            output.response(
+                answer,
+                width=args.columns,
+            )
+
+            return 0
+
+        # ----------------------------------------------------
+        # Interactive mode
+        # ----------------------------------------------------
+        sink = FileFeedbackSink(Path("feedback.log"))
+
+        interactive_shell(
+            model=args.model,
+            mcp=mcp,
+            tools=tools,
+            max_iterations=args.max_iterations,
+            context_length=args.context_length,
+            max_output_tokens=args.max_output_tokens,
+            columns=args.columns,
+            show_banner=not args.no_banner and not args.silent,
+            orchestrator=orchestrator,
+            feedback_sink=sink
+        )
+
+        return 0
+
+    except KeyboardInterrupt:
+
+        _logger.warning("mcpeanut interrupted by the user.")
+
+        output.error(
+            "Interrupted."
+        )
+
+        return 130
+
+    except Exception as exc:
+
+        # Always capture the full traceback in the log file —
+        # the short message on stderr is not enough to diagnose
+        # a failure after the fact.
+        _logger.exception("mcpeanut crashed: %s", exc)
+
+        output.error(
+            str(exc)
+        )
+
+        return 1
+
+    finally:
+
+        mcp.close(verbose=args.verbosity > 0)

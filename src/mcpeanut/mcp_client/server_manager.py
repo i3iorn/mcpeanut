@@ -1,0 +1,184 @@
+from __future__ import annotations
+
+import sys
+from dataclasses import dataclass
+from typing import Any
+
+from .client import MCPClient
+from .tool_result import MCPToolResult
+from ..config import ServerConfig
+from ..logging import get_logger
+
+_logger = get_logger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class _ToolOwner:
+    """Which server a discovered tool belongs to, and its
+    original (pre-namespacing) name on that server."""
+
+    server_name: str
+    original_name: str
+
+
+class MCPServerManager:
+    """Starts, stops, and routes tool calls across multiple MCP servers."""
+
+    def __init__(
+        self,
+        configs: list[ServerConfig],
+    ) -> None:
+
+        if not configs:
+            raise ValueError(
+                "At least one MCP server must be configured."
+            )
+
+        names = [config.name for config in configs]
+
+        duplicates = {
+            name
+            for name in names
+            if names.count(name) > 1
+        }
+
+        if duplicates:
+            raise ValueError(
+                "Duplicate MCP server names configured: "
+                + ", ".join(sorted(duplicates))
+            )
+
+        self._clients: dict[str, MCPClient] = {
+            config.name: MCPClient.from_config(config)
+            for config in configs
+        }
+
+        self._tool_owners: dict[str, _ToolOwner] = {}
+
+    # --------------------------------------------------------
+    # Introspection
+    # --------------------------------------------------------
+
+    @property
+    def server_names(self) -> list[str]:
+        return list(self._clients.keys())
+
+    # --------------------------------------------------------
+    # Lifecycle
+    # --------------------------------------------------------
+
+    def start(self) -> None:
+        """Start every configured server and perform its handshake."""
+
+        for name, client in self._clients.items():
+
+            try:
+                client.start()
+                client.initialize()
+
+            except Exception as exc:
+
+                _logger.exception(
+                    "Failed to start/initialize MCP server '%s'", name
+                )
+
+                raise RuntimeError(
+                    f"Failed to start MCP server '{name}': {exc}"
+                ) from exc
+
+    def close(self, *, verbose: bool = True) -> None:
+        """Stop every configured server, best-effort."""
+
+        for client in self._clients.values():
+
+            try:
+                client.close(verbose=verbose)
+            except Exception:
+                _logger.debug(
+                    "Ignoring error closing server '%s'",
+                    client.name,
+                    exc_info=True,
+                )
+
+    # --------------------------------------------------------
+    # Tools
+    # --------------------------------------------------------
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        """
+        List tools from every server, merged into one list.
+
+        If two servers expose a tool with the same name, the
+        first server to claim that name (in configuration
+        order) keeps the bare name; later servers' colliding
+        tools are exposed as "<server>.<tool>" instead, and a
+        warning is printed to stderr.
+        """
+
+        self._tool_owners = {}
+
+        aggregated: list[dict[str, Any]] = []
+
+        for server_name, client in self._clients.items():
+
+            for raw_tool in client.list_tools():
+
+                original_name = raw_tool.get("name")
+
+                if (
+                    not isinstance(original_name, str)
+                    or not original_name.strip()
+                ):
+                    continue
+
+                effective_name = original_name
+
+                if effective_name in self._tool_owners:
+
+                    effective_name = (
+                        f"{server_name}.{original_name}"
+                    )
+
+                    print(
+                        f"Warning: tool '{original_name}' from "
+                        f"server '{server_name}' collides with an "
+                        "already-registered tool of the same name; "
+                        f"exposing it as '{effective_name}'.",
+                        file=sys.stderr,
+                    )
+
+                self._tool_owners[effective_name] = _ToolOwner(
+                    server_name=server_name,
+                    original_name=original_name,
+                )
+
+                if effective_name != original_name:
+                    raw_tool = {
+                        **raw_tool,
+                        "name": effective_name,
+                    }
+
+                aggregated.append(raw_tool)
+
+        return aggregated
+
+    def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> MCPToolResult:
+        """Route a tool call to whichever server registered it."""
+
+        owner = self._tool_owners.get(name)
+
+        if owner is None:
+            return MCPToolResult.error(
+                f"Unknown MCP tool: {name}"
+            )
+
+        client = self._clients[owner.server_name]
+
+        return client.call_tool(
+            owner.original_name,
+            arguments,
+        )

@@ -1,0 +1,376 @@
+from __future__ import annotations
+
+import argparse
+
+from ..config import DEFAULT_MODEL, DEFAULT_MAX_ITERATIONS, \
+    CLI_COLUMNS, MIN_COLUMNS, DEFAULT_CONTEXT_LENGTH, \
+    DEFAULT_MAX_OUTPUT_TOKENS, LoggingConfig, OrchestrationConfig
+
+_DEFAULT_ORCHESTRATION = OrchestrationConfig()
+_DEFAULT_LOGGING = LoggingConfig()
+
+
+def build_parser() -> argparse.ArgumentParser:
+
+    parser = argparse.ArgumentParser(
+        prog="mcpeanut",
+        description=(
+            "Tiny Ollama + MCP agent. "
+            "Run `mcpeanut config --help` to manage persistent "
+            "user settings (e.g. a default --servers-file)."
+        ),
+    )
+
+    parser.add_argument(
+        "prompt",
+        nargs="?",
+        help=(
+            "Prompt to execute. If omitted, "
+            "an interactive shell is started."
+        ),
+    )
+
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help=(
+            f"Ollama model "
+            f"(default: {DEFAULT_MODEL})"
+        ),
+    )
+
+    parser.add_argument(
+        "--server",
+        default=None,
+        help=(
+            "Executable of a local MCP server to launch, used "
+            "when --servers-file is not given, e.g. --server python. "
+            "Requires --server-arg/--cwd for anything beyond a "
+            "bare command."
+        ),
+    )
+
+    parser.add_argument(
+        "--server-arg",
+        action="append",
+        dest="server_args",
+        help=(
+            "Argument passed to the local MCP server started via "
+            "--server. Can be specified multiple times. "
+            "Ignored when --servers-file is given."
+        ),
+    )
+
+    parser.add_argument(
+        "--cwd",
+        default=None,
+        help=(
+            "Working directory for the local MCP server started "
+            "via --server. Ignored when --servers-file is given."
+        ),
+    )
+
+    parser.add_argument(
+        "--servers-file",
+        default=None,
+        help=(
+            "Path to a JSON file registering one or more local "
+            "and/or remote MCP servers. When given, --server/"
+            "--server-arg/--cwd are ignored. See config/__init__.py for "
+            "the file format."
+        ),
+    )
+
+    parser.add_argument(
+        "--remote",
+        action="append",
+        dest="remote_servers",
+        metavar="NAME=URL",
+        help=(
+            "Register an additional remote MCP server reached "
+            "over HTTP, e.g. --remote search=https://example.com/mcp. "
+            "Can be specified multiple times, and combined with "
+            "either --server or --servers-file. On its own, one or "
+            "more --remote flags are enough to run mcpeanut with no "
+            "local server at all."
+        ),
+    )
+
+    parser.add_argument(
+        "--max-iterations",
+        type=int,
+        default=DEFAULT_MAX_ITERATIONS,
+        help=(
+            "Maximum agent/tool iterations "
+            f"(default: {DEFAULT_MAX_ITERATIONS})."
+        ),
+    )
+
+    parser.add_argument(
+        "--columns",
+        type=int,
+        default=CLI_COLUMNS,
+        help=(
+            "CLI output width in columns "
+            f"(default: {CLI_COLUMNS})."
+        ),
+    )
+
+    parser.add_argument(
+        "--full-width",
+        action="store_true",
+        help=(
+            "Use the full width of the terminal"
+        )
+    )
+
+    parser.add_argument(
+        "--tools",
+        action="store_true",
+        help="List MCP tools and exit.",
+    )
+
+    parser.add_argument(
+        "--tools-json",
+        nargs="?",
+        const=True,
+        default=False,
+        metavar="FILE",
+        help=(
+            "Print a JSON array of every discovered tool's "
+            "definition (name, description, input schema) and "
+            "exit. With no value, prints to stdout. Given a "
+            "FILE path, writes the JSON there instead."
+        ),
+    )
+
+    parser.add_argument(
+        "--no-banner",
+        action="store_true",
+        help="Disable the interactive banner.",
+    )
+
+    verbosity_group = parser.add_mutually_exclusive_group()
+
+    verbosity_group.add_argument(
+        "-v",
+        action="count",
+        default=0,
+        dest="verbosity",
+        help=(
+            "Increase progress output. Repeatable: -v for "
+            "high-level milestones, -vv to also show per-tool-call/"
+            "per-step detail, -vvv for full detail (raw arguments "
+            "and raw model output). Cannot be combined with "
+            "--silent."
+        ),
+    )
+
+    verbosity_group.add_argument(
+        "--silent",
+        action="store_true",
+        help=(
+            "Suppress all output except the final response: no "
+            "banner, no spinner, no progress/status messages. "
+            "Cannot be combined with -v."
+        ),
+    )
+
+    parser.add_argument(
+        "--context-length",
+        type=int,
+        default=DEFAULT_CONTEXT_LENGTH,
+        help=(
+            "Context window in tokens "
+            f"(default: {DEFAULT_CONTEXT_LENGTH})."
+        ),
+    )
+
+    parser.add_argument(
+        "--max-output-tokens",
+        type=int,
+        default=DEFAULT_MAX_OUTPUT_TOKENS,
+        help=(
+            "Maximum output tokens "
+            f"(default: {DEFAULT_MAX_OUTPUT_TOKENS})."
+        ),
+    )
+
+    _add_logging_arguments(parser)
+    _add_orchestration_arguments(parser)
+
+    return parser
+
+
+def _add_logging_arguments(
+    parser: argparse.ArgumentParser,
+) -> None:
+    """
+    Flags for app-wide structured file logging — every component
+    (CLI, simple agent loop, orchestrator, MCP client) logs
+    through this, for after-the-fact investigation of failures.
+    This is separate from -v/-vv/-vvv, which is real-time
+    terminal output and never written to a file.
+    """
+
+    group = parser.add_argument_group(
+        "logging",
+        "App-wide structured file logging (for diagnosing failures "
+        "after the fact — see -v/-vv/-vvv for real-time output).",
+    )
+
+    group.add_argument(
+        "--log-file",
+        default=_DEFAULT_LOGGING.log_file,
+        help=(
+            "Path to the structured log file. Pass an empty "
+            "string to disable file logging "
+            f"(default: {_DEFAULT_LOGGING.log_file})."
+        ),
+    )
+
+    group.add_argument(
+        "--log-format",
+        choices=["json", "text"],
+        default=_DEFAULT_LOGGING.log_format,
+        help=(
+            "Log file format "
+            f"(default: {_DEFAULT_LOGGING.log_format})."
+        ),
+    )
+
+    group.add_argument(
+        "--log-level",
+        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        default=_DEFAULT_LOGGING.log_level,
+        help=(
+            "Minimum level written to the log file. Use DEBUG to "
+            "capture full tracebacks for every handled exception "
+            f"(default: {_DEFAULT_LOGGING.log_level})."
+        ),
+    )
+
+
+def _add_orchestration_arguments(
+    parser: argparse.ArgumentParser,
+) -> None:
+    """
+    Flags for the multi-model orchestration pipeline (planner +
+    tool-matcher + harness), per docs/tool-orchestration-implementation-plan.md.
+
+    Disabled by default: the simple single-model agent loop
+    remains mcpeanut's default behavior. Pass --orchestrate to
+    opt in.
+    """
+
+    group = parser.add_argument_group(
+        "orchestration",
+        "Multi-model plan/match/execute pipeline (opt-in).",
+    )
+
+    group.add_argument(
+        "--orchestrate", "--orchestration",
+        action="store_true",
+        help=(
+            "Use the multi-model orchestration pipeline (planner "
+            "+ tool-matcher + validating harness) instead of the "
+            "default single-model agent loop."
+        ),
+    )
+
+    group.add_argument(
+        "--planner-model",
+        default=None,
+        help=(
+            "Ollama model used for planning. Defaults to --model "
+            "if not given."
+        ),
+    )
+
+    group.add_argument(
+        "--tool-matcher-model",
+        default=None,
+        help=(
+            "Ollama model used to match a plan step to a tool "
+            "call. Defaults to --model if not given."
+        ),
+    )
+
+    group.add_argument(
+        "--synthesizer-model",
+        default=None,
+        help=(
+            "Ollama model used to compose the final answer from "
+            "completed step results. Defaults to --model if not "
+            "given."
+        ),
+    )
+
+    group.add_argument(
+        "--max-plan-steps",
+        type=int,
+        default=_DEFAULT_ORCHESTRATION.max_plan_steps,
+        help=(
+            "Maximum steps the planner may propose "
+            f"(default: {_DEFAULT_ORCHESTRATION.max_plan_steps})."
+        ),
+    )
+
+    group.add_argument(
+        "--max-planner-retries",
+        type=int,
+        default=_DEFAULT_ORCHESTRATION.max_planner_retries,
+        help=(
+            "Retries allowed when the planner returns an invalid "
+            "plan "
+            f"(default: {_DEFAULT_ORCHESTRATION.max_planner_retries})."
+        ),
+    )
+
+    group.add_argument(
+        "--max-step-retries",
+        type=int,
+        default=_DEFAULT_ORCHESTRATION.max_step_retries,
+        help=(
+            "Retries allowed per step before its circuit breaker "
+            "trips "
+            f"(default: {_DEFAULT_ORCHESTRATION.max_step_retries})."
+        ),
+    )
+
+    group.add_argument(
+        "--max-replans",
+        type=int,
+        default=_DEFAULT_ORCHESTRATION.max_replans,
+        help=(
+            "Times the harness may re-invoke the planner after a "
+            "step exhausts its retries "
+            f"(default: {_DEFAULT_ORCHESTRATION.max_replans})."
+        ),
+    )
+
+    group.add_argument(
+        "--parallel-workers",
+        type=int,
+        default=_DEFAULT_ORCHESTRATION.parallel_workers,
+        help=(
+            "Maximum independent steps matched/executed "
+            "concurrently "
+            f"(default: {_DEFAULT_ORCHESTRATION.parallel_workers})."
+        ),
+    )
+
+    group.add_argument(
+        "--context-max-chars",
+        type=int,
+        default=_DEFAULT_ORCHESTRATION.context_max_chars,
+        help=(
+            "Maximum characters of a prior step's output injected "
+            "into a dependent step's prompt "
+            f"(default: {_DEFAULT_ORCHESTRATION.context_max_chars})."
+        ),
+    )
+
+    # --log-file/--log-format/--log-level live in the "logging"
+    # group (_add_logging_arguments) since they're app-wide now,
+    # not orchestration-specific.

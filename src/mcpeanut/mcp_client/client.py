@@ -1,0 +1,208 @@
+from __future__ import annotations
+
+import json
+import sys
+import threading
+from typing import Any
+
+from ..logging import get_logger
+from ..config import ServerConfig, StdioServerConfig, RemoteServerConfig
+from .tool_result import MCPToolResult
+from .transport import MCPTransport, StdioTransport, HttpTransport
+from ..presentation import output
+
+_logger = get_logger("mcp_client")
+
+
+class MCPClient:
+
+    def __init__(
+        self,
+        transport: MCPTransport,
+        *,
+        name: str = "default",
+    ) -> None:
+
+        self.transport = transport
+        self.name = name
+
+        self.request_id = 0
+        self._id_lock = threading.Lock()
+
+    # --------------------------------------------------------
+    # Construction from config
+    # --------------------------------------------------------
+
+    @classmethod
+    def from_config(cls, config: ServerConfig) -> MCPClient:
+        """Build a client for a StdioServerConfig or RemoteServerConfig."""
+
+        if isinstance(config, StdioServerConfig):
+
+            transport: MCPTransport = StdioTransport(
+                command=config.command,
+                args=config.args,
+                cwd=config.cwd,
+                timeout=config.timeout,
+            )
+
+        elif isinstance(config, RemoteServerConfig):
+
+            transport = HttpTransport(
+                url=config.url,
+                headers=config.headers,
+                timeout=config.timeout,
+            )
+
+        else:
+            raise TypeError(
+                f"Unsupported server config type: {type(config)!r}"
+            )
+
+        return cls(
+            transport,
+            name=config.name,
+        )
+
+    # --------------------------------------------------------
+    # Lifecycle
+    # --------------------------------------------------------
+
+    def start(self) -> None:
+        """Start the underlying transport."""
+
+        _logger.debug("Starting transport for server '%s'.", self.name)
+
+        self.transport.start()
+
+    def close(self, *, verbose: bool = True) -> None:
+        """Stop the underlying transport."""
+
+        output.verbosity(
+            1,
+            f"\nStopping MCP server '{self.name}'..."
+        )
+
+        self.transport.close()
+
+    # --------------------------------------------------------
+    # JSON-RPC
+    # --------------------------------------------------------
+
+    def _next_id(self) -> int:
+        with self._id_lock:
+            self.request_id += 1
+            return self.request_id
+
+    def send_notification(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+    ) -> None:
+
+        message: dict[str, Any] = {
+            "jsonrpc": "2.0",
+            "method": method,
+        }
+
+        if params is not None:
+            message["params"] = params
+
+        self.transport.send_notification(message)
+
+    def request(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+
+        request_id = self._next_id()
+
+        message: dict[str, Any] = {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": method,
+        }
+
+        if params is not None:
+            message["params"] = params
+
+        _logger.debug(
+            "-> server=%s method=%s id=%s", self.name, method, request_id
+        )
+
+        response = self.transport.send_request(message)
+
+        if "error" in response:
+
+            _logger.error(
+                "MCP JSON-RPC error: server=%s method=%s id=%s error=%s",
+                self.name, method, request_id, response["error"],
+            )
+
+            raise RuntimeError(
+                f"MCP JSON-RPC error from server '{self.name}':\n"
+                + json.dumps(
+                    response["error"],
+                    indent=2,
+                )
+            )
+
+        _logger.debug(
+            "<- server=%s method=%s id=%s ok", self.name, method, request_id
+        )
+
+        return response
+
+    # --------------------------------------------------------
+    # MCP protocol
+    # --------------------------------------------------------
+
+    def initialize(self) -> dict[str, Any]:
+        response = self.request(
+            "initialize",
+            {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {
+                    "name": "ollama-mcp-cli",
+                    "version": "1.0.0",
+                },
+            },
+        )
+
+        self.send_notification(
+            "notifications/initialized"
+        )
+
+        return response
+
+    def list_tools(self) -> list[dict[str, Any]]:
+        response = self.request(
+            "tools/list",
+            {},
+        )
+
+        return (
+            response
+            .get("result", {})
+            .get("tools", [])
+        )
+
+    def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> MCPToolResult:
+
+        response = self.request(
+            "tools/call",
+            {
+                "name": name,
+                "arguments": arguments,
+            },
+        )
+
+        return MCPToolResult.from_response(
+            response
+        )

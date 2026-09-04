@@ -1,0 +1,248 @@
+import datetime
+
+from mcpeanut.feedback import FeedbackRecord, Rating
+from mcpeanut.presentation import output
+from ._command import InteractiveCommand
+from .input import CommandInput
+from .parameter import CommandParameter
+from .registry import COMMAND_REGISTRY
+from .result import CommandResult
+
+
+# ----------------------------------------------------------------------
+# /quit
+# ----------------------------------------------------------------------
+
+def quit_fn(command_input: CommandInput) -> CommandResult:
+    return CommandResult(
+        handled=True,
+        break_loop=True,
+        message=["Exiting interactive mode."],
+    )
+
+
+quit_command = InteractiveCommand(
+    name="/quit",
+    description="Exit the interactive mode.",
+    aliases=("exit", "q"),
+    command=quit_fn,
+)
+
+
+# ----------------------------------------------------------------------
+# /clear
+# ----------------------------------------------------------------------
+
+def clear_fn(command_input: CommandInput) -> CommandResult:
+    print("\033[2J\033[H", end="")
+
+    output.banner(
+        model=command_input.model,
+        tools=command_input.tools,
+        width=command_input.columns,
+        context_length=command_input.context_length,
+        max_output_tokens=command_input.max_output_tokens,
+        commands=sorted(
+            c.name
+            for c in COMMAND_REGISTRY
+        ),
+    )
+
+    return CommandResult(
+        handled=True,
+        message=["Screen cleared."],
+    )
+
+
+clear_command = InteractiveCommand(
+    name="/clear",
+    description="Clear the screen.",
+    aliases=("cls",),
+    command=clear_fn,
+)
+
+
+# ----------------------------------------------------------------------
+# /feedback
+# ----------------------------------------------------------------------
+
+def feedback_fn(command_input: CommandInput) -> CommandResult:
+    if command_input.last_answer is None:
+        return CommandResult(
+            handled=True,
+            message=[
+                "No previous answer to provide feedback on."
+            ],
+        )
+
+    if not command_input.feedback_sink:
+        return CommandResult(
+            handled=True,
+            message=[
+                "No feedback sink configured."
+            ],
+        )
+
+    # Allow:
+    #
+    #   /feedback
+    #
+    # to retain the existing interactive prompt.
+    #
+    # And:
+    #
+    #   /feedback 5
+    #
+    # or:
+    #
+    #   /feedback 5 "great response"
+    #
+    # to provide feedback directly.
+    rating_str = command_input.get("rating")
+
+    if rating_str is None:
+        rating_str = input(
+            output.feedback_prompt(
+                width=command_input.columns,
+            )
+        ).strip()
+
+    try:
+        rating = Rating.from_string(rating_str)
+    except ValueError as exc:
+        return CommandResult(
+            handled=True,
+            error=exc,
+            message=[
+                f"Invalid rating: {rating_str}"
+            ],
+        )
+
+    context = command_input.get("context")
+
+    answer = str(command_input.last_answer)
+
+    if context:
+        answer = f"{answer}\n\nFeedback context: {context}"
+
+    record = FeedbackRecord(
+        prompt=command_input.prompt,
+        answer=answer,
+        timestamp=datetime.datetime.now(),
+        model=command_input.model,
+        rating=rating,
+    )
+
+    command_input.feedback_sink.submit(record)
+
+    return CommandResult(
+        handled=True,
+        message=[
+            f"Feedback submitted with rating: {rating.value}"
+        ],
+    )
+
+
+feedback_command = InteractiveCommand(
+    name="/feedback",
+    description="Provide feedback about the application.",
+    aliases=("fb", "f"),
+    command=feedback_fn,
+    parameters=(
+        CommandParameter(
+            name="rating",
+            description="Feedback rating.",
+            required=False,
+        ),
+        CommandParameter(
+            name="context",
+            description="Additional feedback context.",
+            required=False,
+        ),
+    ),
+)
+
+
+# ----------------------------------------------------------------------
+# /tools
+# ----------------------------------------------------------------------
+
+def tools_fn(command_input: CommandInput) -> CommandResult:
+    output.tools(
+        command_input.tools,
+        width=command_input.columns,
+    )
+
+    return CommandResult(
+        handled=True,
+    )
+
+
+tools_command = InteractiveCommand(
+    name="/tools",
+    description="List available tools.",
+    aliases=(),
+    command=tools_fn,
+)
+
+
+# ----------------------------------------------------------------------
+# /model
+# ----------------------------------------------------------------------
+
+def model_fn(command_input: CommandInput) -> CommandResult:
+    requested_model = command_input.get("model")
+
+    if requested_model:
+        return CommandResult(
+            handled=True,
+            message=[
+                f"Requested model: {requested_model}"
+            ],
+        )
+
+    print(
+        f"\nModel: {command_input.model}\n"
+    )
+
+    return CommandResult(
+        handled=True,
+    )
+
+
+model_command = InteractiveCommand(
+    name="/model",
+    description="Show or select a model.",
+    aliases=(),
+    command=model_fn,
+    parameters=(
+        CommandParameter(
+            name="model",
+            description="Model name.",
+            required=False,
+        ),
+    ),
+)
+
+
+# ----------------------------------------------------------------------
+# /help
+# ----------------------------------------------------------------------
+
+def help_fn(command_input: CommandInput) -> CommandResult:
+    output.help(
+        commands=COMMAND_REGISTRY,
+        width=command_input.columns,
+    )
+
+    return CommandResult(
+        handled=True,
+    )
+
+
+help_command = InteractiveCommand(
+    name="/help",
+    description="Show this help message.",
+    aliases=("h", "?"),
+    command=help_fn,
+)

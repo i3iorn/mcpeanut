@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import uuid
-
-from ..agent.ollama_client import OllamaClient, OllamaConfig
 from ..agent.tools import ToolCall, ToolExecutor, ToolRegistry
 from ..logging import get_logger, get_run_id, run_context
 from ..mcp_client.tool_caller import MCPToolCaller
@@ -16,7 +13,7 @@ from .models import (
     PlanStep,
     StepAttempt,
     StepResult,
-    ToolCallProposal,
+    ToolCall,
 )
 from .planner import Planner
 from .tool_matcher import ToolMatcher
@@ -55,8 +52,8 @@ class Orchestrator:
             else None
         )
 
-        self.planner_client = OllamaClient(
-            OllamaConfig(
+        self.planner_client = _provider_client(
+            _provider_config(
                 model=config.resolved_planner_model(default_model),
                 context_length=(
                     context_length or config.planner_context_length
@@ -65,8 +62,8 @@ class Orchestrator:
             )
         )
 
-        self.tool_matcher_client = OllamaClient(
-            OllamaConfig(
+        self.tool_matcher_client = _provider_client(
+            _provider_config(
                 model=config.resolved_tool_matcher_model(default_model),
                 context_length=(
                     context_length or config.tool_matcher_context_length
@@ -75,8 +72,8 @@ class Orchestrator:
             )
         )
 
-        self.synthesizer_client = OllamaClient(
-            OllamaConfig(
+        self.synthesizer_client = _provider_client(
+            _provider_config(
                 model=config.resolved_synthesizer_model(default_model),
                 context_length=(
                     context_length or config.synthesizer_context_length
@@ -436,10 +433,7 @@ class Orchestrator:
             # ------------------------------------------------------------
             # Proposed tool call
             # ------------------------------------------------------------
-            proposal = ToolCallProposal(
-                name=raw_call.name,
-                arguments=raw_call.arguments,
-            )
+            proposal = ToolCall(raw_call)
 
             output.verbosity(
                 1,

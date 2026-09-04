@@ -42,6 +42,8 @@ def _require(section: dict[str, Any], key: str, section_name: str) -> Any:
 # LLM / agent loop / display / system prompt
 # ============================================================
 
+DEFAULT_PROVIDER: str = _require(_LLM, "provider", "llm")
+
 DEFAULT_MODEL: str = _require(_LLM_DEFAULT, "model", "llm.default")
 DEFAULT_CONTEXT_LENGTH: int = _require(
     _LLM_DEFAULT, "context_length", "llm.default"
@@ -472,6 +474,10 @@ class OrchestrationConfig:
 
     def resolved_synthesizer_model(self, default_model: str) -> str:
         return self.synthesizer_model or default_model
+
+
+def resolve_provider_classes() -> tuple[type,...]:
+    provider_module =
 
 
 __all__ = [

@@ -3,7 +3,6 @@ from __future__ import annotations
 __all__ = [
     "OllamaClient",
     "OllamaMessage",
-    "OllamaConfig",
     "OllamaToolCall"
 ]
 

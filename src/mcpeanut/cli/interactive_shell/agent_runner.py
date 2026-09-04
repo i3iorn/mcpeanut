@@ -1,6 +1,9 @@
-from mcpeanut.agent import Agent, ToolRegistry
-from mcpeanut.agent.ollama_client import OllamaClient, OllamaConfig
-from mcpeanut.agent.runner import AgentConfig
+from pydoc import resolve
+
+from mcpeanut.agent import ToolRegistry
+from mcpeanut.agent import Agent
+from mcpeanut.agent.protocols import ProviderClient, ProviderConfig
+from mcpeanut.agent.config import AgentConfig
 from mcpeanut.mcp_client import MCPToolCaller
 from mcpeanut.orchestration import Orchestrator
 
@@ -24,8 +27,10 @@ class AgentRunner:
         self.max_output_tokens = max_output_tokens
         self.orchestrator = orchestrator
 
-        ollama = OllamaClient(
-            OllamaConfig(
+        _provider_client, _provider_config, *other = resolve_provider_classes()
+
+        model_provider = _provider_client(
+            _provider_config(
                 model=model,
                 context_length=context_length,
                 max_output_tokens=max_output_tokens
@@ -37,7 +42,7 @@ class AgentRunner:
         )
 
         self.agent = Agent(
-            ollama=ollama,
+            provider=model_provider,
             tools=tools,
             mcp=mcp,
             config=config,

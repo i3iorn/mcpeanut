@@ -3,7 +3,7 @@ from __future__ import annotations
 import argparse
 
 from ..config import DEFAULT_MODEL, DEFAULT_MAX_ITERATIONS, \
-    CLI_COLUMNS, MIN_COLUMNS, DEFAULT_CONTEXT_LENGTH, \
+    CLI_COLUMNS, DEFAULT_PROVIDER, DEFAULT_CONTEXT_LENGTH, \
     DEFAULT_MAX_OUTPUT_TOKENS, LoggingConfig, OrchestrationConfig
 
 _DEFAULT_ORCHESTRATION = OrchestrationConfig()
@@ -28,6 +28,14 @@ def build_parser() -> argparse.ArgumentParser:
             "Prompt to execute. If omitted, "
             "an interactive shell is started."
         ),
+    )
+
+    parser.add_argument(
+        "--provider",
+        default=DEFAULT_PROVIDER,
+        help=(
+            f"Provider such as Ollama"
+        )
     )
 
     parser.add_argument(

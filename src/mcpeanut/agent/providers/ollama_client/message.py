@@ -5,6 +5,7 @@ from typing import Any
 
 from .helpers import _extract_message, _get_str
 from .tool_call import OllamaToolCall
+from ...protocols import ConversationMessage
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,3 +124,13 @@ class OllamaMessage:
             ]
 
         return result
+
+    def to_conversation_message(
+            message: OllamaMessage,
+    ) -> ConversationMessage:
+        data = message.to_dict()
+
+        return {
+            "role": data["role"],
+            "content": data.get("content", ""),
+        }

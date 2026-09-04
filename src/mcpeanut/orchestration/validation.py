@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .models import ToolCallProposal
+from .models import ToolCall
 
 # ============================================================
 # Tool-call validation (Part 2.3)
@@ -29,7 +29,7 @@ _JSON_TYPE_CHECKS: dict[str, type | tuple[type, ...]] = {
 
 
 def validate_tool_call(
-    proposal: ToolCallProposal,
+    proposal: ToolCall,
     *,
     known_tool_names: set[str],
     input_schema: dict[str, Any] | None,

@@ -15,7 +15,6 @@ class OllamaConfig:
     request_timeout: float = DEFAULT_REQUEST_TIMEOUT
 
     def __post_init__(self) -> None:
-
         if not self.model.strip():
             raise ValueError(
                 "model must not be empty."

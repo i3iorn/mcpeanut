@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from ..agent.ollama_client import OllamaClient, OllamaToolCall
 from .models import PlanStep
+from ..agent.protocols import ProviderClient
 from ..logging import get_logger
 from ..presentation import output
 
@@ -28,10 +28,10 @@ class ToolMatcher:
 
     def __init__(
         self,
-        ollama: OllamaClient
+        provider: ProviderClient
     ) -> None:
 
-        self.ollama = ollama
+        self.provider = provider
 
     def initial_messages(
         self,
@@ -59,12 +59,12 @@ class ToolMatcher:
     def propose(
         self,
         step: PlanStep,
-        tools_ollama_schema: list[dict],
+        tools_provider_schema: list[dict],
         messages: list[dict],
         *,
         attempt: int,
         available_tool_names: list[str],
-    ) -> OllamaToolCall | None:
+    ) -> ProviderToolCall | None:
         """
         Ask the model for one tool call, appending its reply to
         `messages` in place. Returns None if the model didn't
@@ -76,9 +76,9 @@ class ToolMatcher:
             f"{messages[-1]['content']}"
         )
 
-        response = self.ollama.chat(
+        response = self.provider.chat(
             messages=messages,
-            tools=tools_ollama_schema,
+            tools=tools_provider_schema,
         )
 
         messages.append(response.to_dict())

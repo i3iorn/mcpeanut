@@ -5,9 +5,9 @@ from pathlib import Path
 from .config_command import run_config_command
 from .interactive_shell import interactive_shell
 from .parser import build_parser
-from ..agent import run_agent
+from mcpeanut.agent import run_agent
 from ..agent.tools import ToolRegistry
-from ..config import CLI_COLUMNS, MIN_COLUMNS
+from ..config import CLI_COLUMNS, MIN_COLUMNS, VERBOSITY
 from ..feedback.file_sink import FileFeedbackSink
 from mcpeanut.logging import get_logger
 from ..logging.configure import configure_app_logging

@@ -1,209 +1,17 @@
 from __future__ import annotations
 
-import json
-from dataclasses import dataclass
+from mcpeanut.config import SHOW_SPINNER
+from mcpeanut.mcp_client import MCPToolResult
+from mcpeanut.logging import get_logger
+from mcpeanut.mcp_client import MCPToolCaller
+from mcpeanut.presentation import output
+from mcpeanut.presentation.spinner import Spinner
+from .tools import ToolCall, ToolRegistry, ToolExecutor
+from .protocols import ProviderMessage, ProviderClient
+from .config import AgentConfig
+from .conversation import Conversation
 
-from ..logging import get_logger
-from ..mcp_client import MCPToolCaller, MCPToolResult
-from ..config import DEFAULT_MAX_ITERATIONS, SYSTEM_PROMPT, SHOW_SPINNER
-from ..presentation import output
-from ..presentation.spinner import Spinner
-
-from .ollama_client import OllamaMessage, OllamaConfig,  OllamaClient
-from .tools import ToolCall, ToolExecutor, ToolRegistry
-
-_logger = get_logger("agent")
-
-
-# ============================================================
-# Configuration
-# ============================================================
-
-
-@dataclass(frozen=True, slots=True)
-class AgentConfig:
-    """Runtime configuration for an MCPeanut agent."""
-
-    max_iterations: int = DEFAULT_MAX_ITERATIONS
-
-    def __post_init__(self) -> None:
-
-        if self.max_iterations <= 0:
-            _logger.error(
-                "Invalid agent configuration.",
-                extra={
-                    "event": "agent_config_invalid",
-                    "max_iterations": self.max_iterations,
-                },
-            )
-            raise ValueError("max_iterations must be greater than zero.")
-
-        _logger.debug(
-            "Agent configuration initialized.",
-            extra={
-                "event": "agent_config_initialized",
-                "max_iterations": self.max_iterations,
-            },
-        )
-
-
-# ============================================================
-# Conversation
-# ============================================================
-
-
-class Conversation:
-    """Conversation state maintained by the agent."""
-
-    def __init__(
-        self,
-        system_prompt: str = SYSTEM_PROMPT,
-    ) -> None:
-
-        self.system_prompt = system_prompt
-        self.messages: list[dict] = []
-
-        _logger.debug(
-            "Conversation object created.",
-            extra={
-                "event": "conversation_created",
-                "system_prompt_preview": system_prompt[:200],
-            },
-        )
-
-
-    # --------------------------------------------------------
-    # Lifecycle
-    # --------------------------------------------------------
-
-    def reset(
-        self,
-        prompt: str,
-    ) -> None:
-        """Start a new conversation."""
-
-        prompt = prompt.strip()
-
-        if not prompt:
-            _logger.error(
-                "Conversation reset failed: empty prompt.",
-                extra={"event": "conversation_reset_failed"},
-            )
-            raise ValueError("prompt must not be empty.")
-
-        self.messages = [
-            {
-                "role": "system",
-                "content": self.system_prompt,
-            },
-            {
-                "role": "user",
-                "content": prompt,
-            },
-        ]
-
-        _logger.info(
-            "Conversation reset.",
-            extra={
-                "event": "conversation_reset",
-                "initial_user_prompt": prompt,
-                "message_count": len(self.messages),
-            },
-        )
-
-    # --------------------------------------------------------
-    # Messages
-    # --------------------------------------------------------
-
-    def add(
-        self,
-        message: dict,
-    ) -> None:
-        """Append a message to the conversation."""
-
-        self.messages.append(message)
-
-        _logger.debug(
-            "Message added to conversation.",
-            extra={
-                "event": "conversation_message_added",
-                "role": message.get("role"),
-                "content_preview": str(message.get("content", ""))[:200],
-                "message_count": len(self.messages),
-            },
-        )
-
-    def add_assistant(
-        self,
-        message: OllamaMessage,
-    ) -> None:
-        """Append an assistant message."""
-
-        msg_dict = message.to_dict()
-        self.add(msg_dict)
-
-        _logger.debug(
-            "Assistant message added.",
-            extra={
-                "event": "assistant_message_added",
-                "content_preview": msg_dict.get("content", "")[:200],
-            },
-        )
-
-    def add_tool_result(
-        self,
-        result: MCPToolResult,
-    ) -> None:
-        """Append a tool result."""
-
-        serialized = self._serialize_result(result)
-
-        self.add(
-            {
-                "role": "tool",
-                "content": serialized,
-            }
-        )
-
-        _logger.debug(
-            "Tool result added to conversation.",
-            extra={
-                "event": "tool_result_added",
-                "is_error": result.is_error,
-                "content_preview": serialized[:200],
-            },
-        )
-
-    # --------------------------------------------------------
-    # Serialization
-    # --------------------------------------------------------
-
-    @staticmethod
-    def _serialize_result(
-        result: MCPToolResult,
-    ) -> str:
-        """Serialize a tool result for the model."""
-
-        serialized = json.dumps(
-            result.to_dict(),
-            indent=2,
-            ensure_ascii=False,
-        )
-
-        _logger.debug(
-            "Tool result serialized.",
-            extra={
-                "event": "tool_result_serialized",
-                "is_error": result.is_error,
-                "serialized_preview": serialized[:200],
-            },
-        )
-
-        return serialized
-
-# ============================================================
-# Agent
-# ============================================================
+_logger = get_logger("agent-runner")
 
 
 class Agent:
@@ -215,13 +23,13 @@ class Agent:
 
     def __init__(
         self,
-        ollama: OllamaClient,
+        provider: ProviderClient,
         tools: ToolRegistry,
         mcp: MCPToolCaller,
         config: AgentConfig | None = None,
     ) -> None:
 
-        self.ollama = ollama
+        self.provider = provider
         self.tools = tools
         self.config = config or AgentConfig()
 
@@ -236,7 +44,7 @@ class Agent:
             "Agent initialized.",
             extra={
                 "event": "agent_initialized",
-                "model": ollama.model,
+                "model": provider.model,
                 "tool_count": len(tools),
                 "max_iterations": self.config.max_iterations,
             },
@@ -260,7 +68,7 @@ class Agent:
             },
         )
 
-        self.conversation.reset(prompt)
+        self.conversation.add_user(prompt)
 
         output.verbosity(
             1,
@@ -323,7 +131,7 @@ class Agent:
 
             response = self._ask_model()
 
-            self.conversation.add_assistant(response)
+            self.conversation.add_assistant(response.to_model_content())
 
             _logger.debug(
                 "Assistant message added.",
@@ -410,12 +218,12 @@ class Agent:
     # Model
     # ========================================================
 
-    def _ask_model(self) -> OllamaMessage:
-        """Ask Ollama for the next agent response."""
+    def _ask_model(self) -> ProviderMessage:
+        """Ask Provider for the next agent response."""
 
         output.verbosity(2,
             f"Sending {len(self.conversation.messages)} message(s) "
-            f"to '{self.ollama.model}'."
+            f"to '{self.provider.model}'."
         )
         output.verbosity(3,
             f"Last message: "
@@ -430,14 +238,14 @@ class Agent:
             extra={
                 "event": "agent_model_request",
                 "message_count": len(self.conversation.messages),
-                "model": self.ollama.model,
+                "model": self.provider.model,
                 "tool_schema_count": len(self.tools),
             },
         )
 
-        response = self.ollama.chat(
+        response = self.provider.chat(
             messages=self.conversation.messages,
-            tools=self.tools.to_ollama(),
+            tools=self.tools,
         )
 
         _logger.debug(
@@ -471,7 +279,7 @@ class Agent:
 
     def _execute_tools(
         self,
-        response: OllamaMessage,
+        response: ProviderMessage,
     ) -> None:
         """Execute all tools requested by the model."""
 
@@ -603,43 +411,3 @@ class Agent:
             f"({self.config.max_iterations}) "
             "before finishing the request."
         )
-
-
-# ============================================================
-# Convenience API
-# ============================================================
-
-
-def run_agent(
-    model: str,
-    prompt: str,
-    mcp: MCPToolCaller,
-    tools: ToolRegistry,
-    max_iterations: int,
-    context_length: int,
-    max_output_tokens: int,
-) -> str:
-    """Run an MCPeanut agent."""
-
-    ollama = OllamaClient(
-        OllamaConfig(
-            model=model,
-            context_length=context_length,
-            max_output_tokens=max_output_tokens
-        )
-    )
-
-    config = AgentConfig(
-        max_iterations=max_iterations,
-    )
-
-    agent = Agent(
-        ollama=ollama,
-        tools=tools,
-        mcp=mcp,
-        config=config,
-    )
-
-    return agent.run(
-        prompt
-    )

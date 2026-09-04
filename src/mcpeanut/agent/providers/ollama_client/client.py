@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import ollama
@@ -8,23 +9,26 @@ from .config import OllamaConfig
 from .logging import ollama_logger
 from .message import OllamaMessage
 from .model import OllamaModel
+from ...config import SYSTEM_ROLE, USER_ROLE, ASSISTANT_ROLE, TOOL_ROLE
 
 _logger = ollama_logger
 
+_VALID_ROLES = {
+    SYSTEM_ROLE,
+    USER_ROLE,
+    ASSISTANT_ROLE,
+    TOOL_ROLE,
+}
+
 
 class OllamaClient:
-    """Client responsible for all communication with Ollama."""
+    """Client responsible for communication with Ollama."""
 
-    def __init__(
-        self,
-        config: OllamaConfig,
-    ) -> None:
-
+    def __init__(self, config: OllamaConfig) -> None:
         self.config = config
 
-        # Dedicated client with timeout
         self._client = ollama.Client(
-            timeout=config.request_timeout
+            timeout=config.request_timeout,
         )
 
         _logger.debug(
@@ -69,14 +73,28 @@ class OllamaClient:
             },
         )
 
-        model_info = OllamaModel.load(self.config.model)
+        try:
+            model_info = OllamaModel.load(self.config.model)
+
+        except Exception as exc:
+            _logger.exception(
+                "Failed to load model metadata.",
+                extra={
+                    "event": "ollama_model_metadata_failed",
+                    "model": self.config.model,
+                    "error": str(exc),
+                },
+            )
+
+            raise RuntimeError(
+                f"Failed to load Ollama model metadata: {exc}"
+            ) from exc
 
         _logger.debug(
-            "Model metadata loaded.",
+            "Ollama model metadata loaded.",
             extra={
                 "event": "ollama_model_metadata_loaded",
                 "model": self.config.model,
-                "metadata_preview": str(model_info.to_dict())[:200],
             },
         )
 
@@ -88,18 +106,29 @@ class OllamaClient:
 
     def chat(
         self,
-        messages: list[dict[str, Any]],
-        tools: list[dict[str, Any]],
+        messages: Sequence[dict[str, Any]],
+        tools: Sequence[dict[str, Any]] | None = None,
     ) -> OllamaMessage:
-        """Send a chat request and return a normalized message."""
+        """
+        Send a chat request to Ollama.
+
+        `messages` contains provider-neutral conversation messages.
+        Provider-specific conversion happens inside this client.
+
+        The returned OllamaMessage retains Ollama-specific information such
+        as tool calls.
+        """
+
+        normalized_tools = list(tools or ())
+        ollama_messages = self._to_ollama_messages(messages)
 
         _logger.debug(
             "Sending chat request to Ollama.",
             extra={
                 "event": "ollama_chat_request",
                 "model": self.config.model,
-                "message_count": len(messages),
-                "tool_schema_count": len(tools),
+                "message_count": len(ollama_messages),
+                "tool_schema_count": len(normalized_tools),
                 "context_length": self.config.context_length,
                 "max_output_tokens": self.config.max_output_tokens,
             },
@@ -108,8 +137,8 @@ class OllamaClient:
         try:
             response = self._client.chat(
                 model=self.config.model,
-                messages=messages,
-                tools=tools,
+                messages=ollama_messages,
+                tools=normalized_tools,
                 options={
                     "num_ctx": self.config.context_length,
                     "num_predict": self.config.max_output_tokens,
@@ -117,14 +146,13 @@ class OllamaClient:
             )
 
         except Exception as exc:
-
             _logger.exception(
                 "Ollama chat request failed.",
                 extra={
                     "event": "ollama_chat_exception",
                     "model": self.config.model,
-                    "message_count": len(messages),
-                    "tool_schema_count": len(tools),
+                    "message_count": len(ollama_messages),
+                    "tool_schema_count": len(normalized_tools),
                     "error": str(exc),
                 },
             )
@@ -134,11 +162,10 @@ class OllamaClient:
             ) from exc
 
         _logger.debug(
-            "Ollama returned raw response.",
+            "Ollama chat response received.",
             extra={
                 "event": "ollama_chat_response_received",
                 "model": self.config.model,
-                "response_preview": str(response)[:200],
             },
         )
 
@@ -146,13 +173,11 @@ class OllamaClient:
             normalized = OllamaMessage.from_response(response)
 
         except Exception as exc:
-
             _logger.exception(
                 "Failed to parse Ollama response.",
                 extra={
                     "event": "ollama_response_parse_failed",
                     "model": self.config.model,
-                    "raw_response_preview": str(response)[:200],
                     "error": str(exc),
                 },
             )
@@ -168,8 +193,48 @@ class OllamaClient:
                 "model": self.config.model,
                 "has_tool_calls": normalized.has_tool_calls,
                 "content_length": len(normalized.content),
-                "tool_calls": [tc.name for tc in normalized.tool_calls],
+                "tool_call_count": len(normalized.tool_calls),
             },
         )
 
         return normalized
+
+    # --------------------------------------------------------
+    # Message conversion
+    # --------------------------------------------------------
+
+    @staticmethod
+    def _to_ollama_messages(
+        messages: Sequence[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """
+        Convert provider-neutral messages into Ollama message dictionaries.
+
+        The conversion is intentionally kept here rather than in
+        Conversation, keeping Conversation independent of Ollama.
+        """
+
+        converted: list[dict[str, Any]] = []
+
+        for index, message in enumerate(messages):
+            role = message.get("role")
+            content = message.get("content")
+
+            if role not in _VALID_ROLES:
+                raise ValueError(
+                    f"Invalid message role at index {index}: {role!r}"
+                )
+
+            if not isinstance(content, str):
+                raise TypeError(
+                    f"Message content at index {index} must be a string."
+                )
+
+            converted.append(
+                {
+                    "role": role,
+                    "content": content,
+                }
+            )
+
+        return converted

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from ..agent.ollama_client import OllamaClient
+from ..agent.protocols import ProviderClient
 from ..agent.tools import ToolRegistry
 from ..config import OrchestrationConfig
 from .models import Plan, PlanningError
@@ -36,11 +36,11 @@ class Planner:
 
     def __init__(
         self,
-        ollama: OllamaClient,
+        provider: ProviderClient,
         config: OrchestrationConfig,
     ) -> None:
 
-        self.ollama = ollama
+        self.provider = provider
         self.config = config
 
     def plan(
@@ -125,7 +125,7 @@ class Planner:
                 f"Planner prompt: {messages[-1]['content']}"
             )
 
-            response = self.ollama.chat(
+            response = self.provider.chat(
                 messages=messages,
                 tools=[],
             )

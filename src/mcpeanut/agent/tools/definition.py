@@ -57,14 +57,16 @@ class ToolDefinition:
             input_schema=input_schema,
         )
 
-    def to_ollama(self) -> dict[str, Any]:
-        """Convert this tool to Ollama's tool format."""
+    def to_dict(self) -> dict[str, Any]:
+        """Convert this tool to a provider-neutral dictionary.
+
+        Rendering a tool into a particular provider's schema is
+        that provider adapter's job — see, for Ollama,
+        `agent.providers.ollama_client.tools.to_ollama_tools`.
+        """
 
         return {
-            "type": "function",
-            "function": {
-                "name": self.name,
-                "description": self.description,
-                "parameters": self.input_schema,
-            },
+            "name": self.name,
+            "description": self.description,
+            "input_schema": self.input_schema,
         }

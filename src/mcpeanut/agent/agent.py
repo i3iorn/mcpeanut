@@ -7,6 +7,7 @@ from mcpeanut.mcp_client import MCPToolCaller
 from mcpeanut.presentation import output
 from mcpeanut.presentation.spinner import Spinner
 from .tools import ToolCall, ToolRegistry, ToolExecutor
+from .tools.serialize import serialize_mcp_tool_result
 from .protocols import ProviderMessage, ProviderClient
 from .config import AgentConfig
 from .conversation import Conversation
@@ -131,16 +132,27 @@ class Agent:
 
             response = self._ask_model()
 
-            self.conversation.add_assistant(response.to_model_content())
+            # Store the reply whole, tool calls included: the model
+            # needs to see what it asked for alongside the results
+            # that answer it.
+            #
+            # A reply with neither text nor tool calls carries no
+            # information, so there is nothing to record; the
+            # empty-response handling below deals with it.
+            if not (response.is_empty and not response.has_tool_calls):
 
-            _logger.debug(
-                "Assistant message added.",
-                extra={
-                    "event": "assistant_message_added",
-                    "iteration": iteration + 1,
-                    "message_count": len(self.conversation.messages),
-                },
-            )
+                self.conversation.add_message(
+                    response.to_conversation_message()
+                )
+
+                _logger.debug(
+                    "Assistant message added.",
+                    extra={
+                        "event": "assistant_message_added",
+                        "iteration": iteration + 1,
+                        "message_count": len(self.conversation.messages),
+                    },
+                )
 
             # ------------------------------------------------
             # Tool calls
@@ -245,7 +257,8 @@ class Agent:
 
         response = self.provider.chat(
             messages=self.conversation.messages,
-            tools=self.tools,
+            tools=tuple(self.tools),
+            system=self.conversation.system_prompt,
         )
 
         _logger.debug(
@@ -288,6 +301,7 @@ class Agent:
             tool_call = ToolCall(
                 name=raw_tool_call.name,
                 arguments=raw_tool_call.arguments,
+                id=raw_tool_call.id,
             )
 
             _logger.info(
@@ -295,13 +309,20 @@ class Agent:
                 extra={
                     "event": "agent_tool_call",
                     "tool_name": tool_call.name,
+                    "tool_call_id": tool_call.id,
                     "arguments": tool_call.arguments,
                 },
             )
 
             result = self._execute_tool(tool_call)
 
-            self.conversation.add_tool_result(result)
+            # The id ties this result back to the call above, so a
+            # turn requesting several tools stays unambiguous.
+            self.conversation.add_tool_result(
+                serialize_mcp_tool_result(result),
+                tool_call_id=tool_call.id,
+                name=tool_call.name,
+            )
 
     def _execute_tool(
         self,
@@ -370,14 +391,8 @@ class Agent:
     def _request_response(self) -> None:
         """Ask the model to provide a usable response."""
 
-        self.conversation.add(
-            {
-                "role": "user",
-                "content": (
-                    "Please provide a response to "
-                    "the user's request."
-                ),
-            }
+        self.conversation.add_user(
+            "Please provide a response to the user's request."
         )
 
     def _empty_response_message(self) -> str:

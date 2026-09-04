@@ -31,7 +31,7 @@ def run_agent(
     )
 
     agent = Agent(
-        ollama=ollama,
+        provider=ollama,
         tools=tools,
         mcp=mcp,
         config=config,

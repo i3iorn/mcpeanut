@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..agent.providers.ollama_client import OllamaClient, OllamaConfig
 from ..agent.tools import ToolCall, ToolExecutor, ToolRegistry
 from ..logging import get_logger, get_run_id, run_context
 from ..mcp_client.tool_caller import MCPToolCaller
@@ -13,7 +14,7 @@ from .models import (
     PlanStep,
     StepAttempt,
     StepResult,
-    ToolCall,
+    ToolCallProposal,
 )
 from .planner import Planner
 from .tool_matcher import ToolMatcher
@@ -52,8 +53,10 @@ class Orchestrator:
             else None
         )
 
-        self.planner_client = _provider_client(
-            _provider_config(
+        # Constructed directly for now; Stage 3 routes these three
+        # through the provider factory so --provider is honoured.
+        self.planner_client = OllamaClient(
+            OllamaConfig(
                 model=config.resolved_planner_model(default_model),
                 context_length=(
                     context_length or config.planner_context_length
@@ -62,8 +65,8 @@ class Orchestrator:
             )
         )
 
-        self.tool_matcher_client = _provider_client(
-            _provider_config(
+        self.tool_matcher_client = OllamaClient(
+            OllamaConfig(
                 model=config.resolved_tool_matcher_model(default_model),
                 context_length=(
                     context_length or config.tool_matcher_context_length
@@ -72,8 +75,8 @@ class Orchestrator:
             )
         )
 
-        self.synthesizer_client = _provider_client(
-            _provider_config(
+        self.synthesizer_client = OllamaClient(
+            OllamaConfig(
                 model=config.resolved_synthesizer_model(default_model),
                 context_length=(
                     context_length or config.synthesizer_context_length
@@ -376,7 +379,7 @@ class Orchestrator:
                 f"Step '{step.step_id}' attempt {attempt_number}: asking tool matcher..."
             )
 
-            available_tools = self.tools.to_ollama()
+            available_tools = tuple(self.tools)
 
             raw_call = self.tool_matcher.propose(
                 step,
@@ -433,7 +436,10 @@ class Orchestrator:
             # ------------------------------------------------------------
             # Proposed tool call
             # ------------------------------------------------------------
-            proposal = ToolCall(raw_call)
+            proposal = ToolCallProposal(
+                name=raw_call.name,
+                arguments=raw_call.arguments,
+            )
 
             output.verbosity(
                 1,

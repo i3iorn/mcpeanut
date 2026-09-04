@@ -1,0 +1,194 @@
+from __future__ import annotations
+
+from mcpeanut.agent.agent import Agent
+from mcpeanut.agent.config import AgentConfig, ASSISTANT_ROLE, TOOL_ROLE
+from mcpeanut.agent.messages import NeutralToolCall
+from mcpeanut.agent.tools import ToolRegistry
+
+from fakes import FakeMCP, FakeMessage, FakeProvider, text_result, tool_def
+
+
+def build_agent(replies, *, tools=("search",), max_iterations=5, results=None):
+
+    provider = FakeProvider(replies)
+    registry = ToolRegistry([tool_def(name) for name in tools])
+
+    mcp = FakeMCP(
+        results=results
+        if results is not None
+        else {name: text_result(f"{name} ran") for name in tools}
+    )
+
+    agent = Agent(
+        provider=provider,
+        tools=registry,
+        mcp=mcp,
+        config=AgentConfig(max_iterations=max_iterations),
+    )
+
+    return agent, provider, mcp
+
+
+def test_text_reply_is_returned_stripped():
+
+    agent, provider, _ = build_agent([FakeMessage(content="  hello  ")])
+
+    assert agent.run("hi there") == "hello"
+    assert len(provider.calls) == 1
+
+
+def test_system_prompt_travels_out_of_band():
+    """The system prompt is a `system=` argument, not messages[0].
+
+    Providers disagree about where system content goes, so the
+    conversation must not bake it into the message list.
+    """
+
+    agent, provider, _ = build_agent([FakeMessage(content="done")])
+
+    agent.run("hi there")
+
+    call = provider.calls[0]
+
+    assert call.system
+    assert all(
+        message["role"] != "system" for message in call.messages
+    )
+
+
+def test_tool_call_result_carries_the_matching_id():
+
+    call = NeutralToolCall(id="call_0_abc", name="search", arguments={"q": "x"})
+
+    agent, provider, mcp = build_agent(
+        [
+            FakeMessage(tool_calls=(call,)),
+            FakeMessage(content="all done"),
+        ]
+    )
+
+    assert agent.run("find something") == "all done"
+    assert mcp.calls == [("search", {"q": "x"})]
+
+    # The second request must show the assistant's tool call and
+    # the tool result that answers it, correlated by id.
+    second = provider.calls[1].messages
+
+    assistant = [m for m in second if m["role"] == ASSISTANT_ROLE][-1]
+    tool = [m for m in second if m["role"] == TOOL_ROLE][-1]
+
+    assert assistant["tool_calls"][0].id == "call_0_abc"
+    assert tool["tool_call_id"] == "call_0_abc"
+    assert "search ran" in tool["content"]
+
+
+def test_textless_tool_call_turn_does_not_raise():
+    """A tool call with empty content is the normal case.
+
+    Most models answer a tool request with no prose at all, so
+    an empty assistant content field must be accepted when tool
+    calls are present.
+    """
+
+    call = NeutralToolCall(id="call_0_abc", name="search", arguments={})
+
+    agent, _, _ = build_agent(
+        [
+            FakeMessage(content="", tool_calls=(call,)),
+            FakeMessage(content="finished"),
+        ]
+    )
+
+    assert agent.run("go") == "finished"
+
+
+def test_parallel_tool_calls_stay_correlated():
+
+    calls = (
+        NeutralToolCall(id="call_0_aaa", name="search", arguments={"q": "a"}),
+        NeutralToolCall(id="call_1_bbb", name="lookup", arguments={"q": "b"}),
+    )
+
+    agent, provider, mcp = build_agent(
+        [
+            FakeMessage(tool_calls=calls),
+            FakeMessage(content="both done"),
+        ],
+        tools=("search", "lookup"),
+    )
+
+    assert agent.run("do both") == "both done"
+    assert [name for name, _ in mcp.calls] == ["search", "lookup"]
+
+    tool_messages = [
+        m for m in provider.calls[1].messages if m["role"] == TOOL_ROLE
+    ]
+
+    assert [m["tool_call_id"] for m in tool_messages] == [
+        "call_0_aaa",
+        "call_1_bbb",
+    ]
+    assert [m["name"] for m in tool_messages] == ["search", "lookup"]
+
+
+def test_unknown_tool_is_reported_back_and_the_loop_continues():
+
+    call = NeutralToolCall(id="call_0_abc", name="nope", arguments={})
+
+    agent, provider, _ = build_agent(
+        [
+            FakeMessage(tool_calls=(call,)),
+            FakeMessage(content="recovered"),
+        ]
+    )
+
+    assert agent.run("go") == "recovered"
+
+    tool = [
+        m for m in provider.calls[1].messages if m["role"] == TOOL_ROLE
+    ][-1]
+
+    assert "nope" in tool["content"]
+
+
+def test_empty_reply_is_retried_with_a_nudge():
+
+    agent, provider, _ = build_agent(
+        [
+            FakeMessage(content=""),
+            FakeMessage(content="second time lucky"),
+        ],
+        max_iterations=3,
+    )
+
+    assert agent.run("go") == "second time lucky"
+
+    # The empty turn carries no information and must not be
+    # recorded; what the model sees is the nudge instead.
+    second = provider.calls[1].messages
+
+    assert all(m["role"] != ASSISTANT_ROLE for m in second)
+    assert "provide a response" in second[-1]["content"]
+
+
+def test_empty_reply_on_the_last_iteration_reports_it():
+
+    agent, _, _ = build_agent(
+        [FakeMessage(content="")],
+        max_iterations=1,
+    )
+
+    assert "did not receive a usable" in agent.run("go")
+
+
+def test_iteration_limit_is_reported():
+    """A model that keeps calling tools eventually runs out."""
+
+    call = NeutralToolCall(id="call_0_abc", name="search", arguments={})
+
+    agent, _, _ = build_agent(
+        [FakeMessage(tool_calls=(call,)) for _ in range(2)],
+        max_iterations=2,
+    )
+
+    assert "maximum number of" in agent.run("go")

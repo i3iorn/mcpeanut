@@ -136,10 +136,14 @@ class Planner:
                 f"Planner raw output: {raw_output}"
             )
 
-            _logger.planner_attempt(
-                attempt=attempt,
-                prompt=messages[-1]["content"],
-                raw_output=raw_output,
+            _logger.debug(
+                "Planner attempt.",
+                extra={
+                    "event": "planner_attempt",
+                    "attempt": attempt,
+                    "prompt": messages[-1]["content"],
+                    "raw_output": raw_output,
+                },
             )
 
             try:
@@ -158,10 +162,14 @@ class Planner:
                     f"{last_error}"
                 )
 
-                _logger.plan_invalid(
-                    attempt=attempt,
-                    error=last_error,
-                    raw_output=raw_output,
+                _logger.warning(
+                    "Planner returned an invalid plan.",
+                    extra={
+                        "event": "plan_invalid",
+                        "attempt": attempt,
+                        "error": last_error,
+                        "raw_output": raw_output,
+                    },
                 )
 
                 messages.append(
@@ -183,24 +191,32 @@ class Planner:
 
                 continue
 
-            _logger.plan_created(
-                attempt=attempt,
-                step_count=len(plan.steps),
-                steps=[
-                    {
-                        "id": step.step_id,
-                        "description": step.description,
-                        "depends_on": list(step.depends_on),
-                    }
-                    for step in plan.steps
-                ],
+            _logger.info(
+                "Plan created.",
+                extra={
+                    "event": "plan_created",
+                    "attempt": attempt,
+                    "step_count": len(plan.steps),
+                    "steps": [
+                        {
+                            "id": step.step_id,
+                            "description": step.description,
+                            "depends_on": list(step.depends_on),
+                        }
+                        for step in plan.steps
+                    ],
+                },
             )
 
             return plan
 
-        _logger.planning_failed(
-            attempts=attempts,
-            error=last_error,
+        _logger.error(
+            "Planning failed.",
+            extra={
+                "event": "planning_failed",
+                "attempts": attempts,
+                "error": last_error,
+            },
         )
 
         raise PlanningError(

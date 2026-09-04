@@ -14,6 +14,11 @@ dependencies = [
     "wcwidth>=0.2",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+]
+
 [project.scripts]
 # mcp_playground's servers (filesystem-mcp, reference-mcp) are run
 # as standalone subprocesses (see config/mcpeanut.yaml /
@@ -28,3 +33,7 @@ where = ["src"]
 # names that aren't valid Python package identifiers — both are
 # launched as scripts, not imported, so neither is discovered
 # here. Only mcpeanut (and its subpackages) is installed.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]

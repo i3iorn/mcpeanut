@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from .models import PlanStep
+from ..agent.messages import ConversationMessage, NeutralToolCall
 from ..agent.protocols import ProviderClient
+from ..agent.tools import ToolDefinition
 from ..logging import get_logger
 from ..presentation import output
 
@@ -59,29 +63,29 @@ class ToolMatcher:
     def propose(
         self,
         step: PlanStep,
-        tools_provider_schema: list[dict],
-        messages: list[dict],
+        tools: Sequence[ToolDefinition],
+        messages: list[ConversationMessage],
         *,
         attempt: int,
         available_tool_names: list[str],
-    ) -> ProviderToolCall | None:
+    ) -> NeutralToolCall | None:
         """
         Ask the model for one tool call, appending its reply to
         `messages` in place. Returns None if the model didn't
         propose a tool call.
         """
 
-        output.verbosity(3, 
+        output.verbosity(3,
             f"Matcher prompt ({step.step_id}): "
             f"{messages[-1]['content']}"
         )
 
         response = self.provider.chat(
             messages=messages,
-            tools=tools_provider_schema,
+            tools=tools,
         )
 
-        messages.append(response.to_dict())
+        messages.append(response.to_conversation_message())
 
         if response.has_tool_calls:
             matcher_summary =[tc.name for tc in response.tool_calls]
@@ -99,7 +103,10 @@ class ToolMatcher:
                 "attempt": attempt,
                 "available_tools": available_tool_names,
                 "model_output": (
-                    response.tool_calls[0].to_dict()
+                    {
+                        "name": response.tool_calls[0].name,
+                        "arguments": response.tool_calls[0].arguments,
+                    }
                     if response.has_tool_calls
                     else None
                 )}

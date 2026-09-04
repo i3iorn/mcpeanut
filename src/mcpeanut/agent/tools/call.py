@@ -12,9 +12,20 @@ class ToolCall:
     name: str
     arguments: dict[str, Any]
 
+    # Correlates this call with the result that answers it. Empty
+    # for calls the agent constructs itself rather than receiving
+    # from a model.
+    id: str = ""
+
     @property
     def signature(self) -> str:
-        """Return a stable identity for this tool call."""
+        """Return a stable identity for this tool call.
+
+        Deliberately excludes `id`. ToolExecutor uses the
+        signature to notice a model retrying a call that already
+        failed, and ids are unique per call, so including one
+        would make every retry look novel and defeat the guard.
+        """
 
         return json.dumps(
             {

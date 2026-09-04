@@ -78,13 +78,13 @@ class ToolRegistry:
     ) -> bool:
         return name in self._tools
 
-    def to_ollama(
+    def to_dicts(
         self,
     ) -> list[dict[str, Any]]:
-        """Convert all registered tools to Ollama format."""
+        """Convert all registered tools to neutral dictionaries."""
 
         return [
-            tool.to_ollama()
+            tool.to_dict()
             for tool in self._tools.values()
         ]
 

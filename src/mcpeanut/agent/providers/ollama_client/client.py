@@ -9,7 +9,11 @@ from .config import OllamaConfig
 from .logging import ollama_logger
 from .message import OllamaMessage
 from .model import OllamaModel
+from .tool_call import render_tool_call
+from .tools import to_ollama_tools
 from ...config import SYSTEM_ROLE, USER_ROLE, ASSISTANT_ROLE, TOOL_ROLE
+from ...messages import ConversationMessage
+from ...tools import ToolDefinition
 
 _logger = ollama_logger
 
@@ -106,21 +110,24 @@ class OllamaClient:
 
     def chat(
         self,
-        messages: Sequence[dict[str, Any]],
-        tools: Sequence[dict[str, Any]] | None = None,
+        messages: Sequence[ConversationMessage],
+        tools: Sequence[ToolDefinition] | None = None,
+        *,
+        system: str | None = None,
     ) -> OllamaMessage:
         """
         Send a chat request to Ollama.
 
-        `messages` contains provider-neutral conversation messages.
-        Provider-specific conversion happens inside this client.
+        `messages` are provider-neutral conversation messages and
+        `tools` are neutral tool definitions; converting both to
+        Ollama's wire format happens inside this client.
 
-        The returned OllamaMessage retains Ollama-specific information such
-        as tool calls.
+        `system` arrives out of band and is prepended as a system
+        message, which is where Ollama expects it.
         """
 
-        normalized_tools = list(tools or ())
-        ollama_messages = self._to_ollama_messages(messages)
+        normalized_tools = to_ollama_tools(tools or ())
+        ollama_messages = self._to_ollama_messages(messages, system=system)
 
         _logger.debug(
             "Sending chat request to Ollama.",
@@ -205,16 +212,30 @@ class OllamaClient:
 
     @staticmethod
     def _to_ollama_messages(
-        messages: Sequence[dict[str, Any]],
+        messages: Sequence[ConversationMessage],
+        *,
+        system: str | None = None,
     ) -> list[dict[str, Any]]:
         """
         Convert provider-neutral messages into Ollama message dictionaries.
 
         The conversion is intentionally kept here rather than in
         Conversation, keeping Conversation independent of Ollama.
+
+        Two neutral concepts have no Ollama equivalent and are
+        dropped on the way down: tool-call ids (Ollama correlates
+        results positionally) and the `name` on a tool result.
         """
 
         converted: list[dict[str, Any]] = []
+
+        if system and system.strip():
+            converted.append(
+                {
+                    "role": SYSTEM_ROLE,
+                    "content": system,
+                }
+            )
 
         for index, message in enumerate(messages):
             role = message.get("role")
@@ -230,11 +251,18 @@ class OllamaClient:
                     f"Message content at index {index} must be a string."
                 )
 
-            converted.append(
-                {
-                    "role": role,
-                    "content": content,
-                }
-            )
+            entry: dict[str, Any] = {
+                "role": role,
+                "content": content,
+            }
+
+            tool_calls = message.get("tool_calls")
+
+            if tool_calls:
+                entry["tool_calls"] = [
+                    render_tool_call(call) for call in tool_calls
+                ]
+
+            converted.append(entry)
 
         return converted

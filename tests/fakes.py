@@ -1,0 +1,135 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from mcpeanut.agent.messages import (
+    ConversationMessage,
+    NeutralToolCall,
+    assistant_message,
+)
+from mcpeanut.agent.tools import ToolDefinition
+from mcpeanut.mcp_client import MCPToolResult
+
+# ============================================================
+# Test doubles for the provider seam
+# ============================================================
+#
+# These exist because `ProviderClient.chat` is provider-neutral:
+# nothing here imports ollama, and no network is involved. That
+# is the whole point of the adapter migration — before it, the
+# agent loop could not be exercised without a live model.
+#
+
+
+@dataclass(frozen=True, slots=True)
+class FakeMessage:
+    """A scripted assistant reply. Satisfies ProviderMessage."""
+
+    content: str = ""
+    tool_calls: tuple[NeutralToolCall, ...] = ()
+
+    @property
+    def has_tool_calls(self) -> bool:
+        return bool(self.tool_calls)
+
+    @property
+    def is_empty(self) -> bool:
+        return not self.content.strip()
+
+    def to_conversation_message(self) -> ConversationMessage:
+        return assistant_message(self.content, self.tool_calls)
+
+
+@dataclass
+class FakeCall:
+    """One recorded invocation of FakeProvider.chat."""
+
+    messages: tuple[ConversationMessage, ...]
+    tools: tuple[ToolDefinition, ...]
+    system: str | None
+
+
+class FakeProvider:
+    """A ProviderClient that replays scripted replies."""
+
+    def __init__(
+        self,
+        replies: Sequence[FakeMessage],
+        *,
+        model: str = "fake-model",
+    ) -> None:
+
+        self._replies = list(replies)
+        self._model = model
+        self.calls: list[FakeCall] = []
+
+    @property
+    def model(self) -> str:
+        return self._model
+
+    def chat(
+        self,
+        messages: Sequence[ConversationMessage],
+        tools: Sequence[ToolDefinition] = (),
+        *,
+        system: str | None = None,
+    ) -> FakeMessage:
+
+        self.calls.append(
+            FakeCall(
+                messages=tuple(messages),
+                tools=tuple(tools),
+                system=system,
+            )
+        )
+
+        if not self._replies:
+            raise AssertionError(
+                "FakeProvider.chat called more times than it has "
+                f"scripted replies ({len(self.calls)} calls)."
+            )
+
+        return self._replies.pop(0)
+
+
+@dataclass
+class FakeMCP:
+    """An MCPToolCaller returning canned results by tool name."""
+
+    results: dict[str, MCPToolResult] = field(default_factory=dict)
+    calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+
+    def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+    ) -> MCPToolResult:
+
+        self.calls.append((name, arguments))
+
+        if name not in self.results:
+            return MCPToolResult.error(f"Unknown MCP tool: {name}")
+
+        return self.results[name]
+
+
+def text_result(text: str) -> MCPToolResult:
+    """Build a successful MCPToolResult carrying one text block."""
+
+    return MCPToolResult(
+        content=[{"type": "text", "text": text}],
+    )
+
+
+def tool_def(
+    name: str,
+    description: str = "A test tool.",
+) -> ToolDefinition:
+
+    return ToolDefinition(
+        name=name,
+        description=description,
+        input_schema={"type": "object", "properties": {}},
+    )

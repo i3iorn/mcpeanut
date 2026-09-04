@@ -97,11 +97,12 @@ def main() -> int:
 
         if args.tools_json:
 
-            # The exact same shape sent to the model (Ollama's
-            # tool-calling format), so this reflects reality
-            # rather than a separate hand-maintained view.
+            # The neutral view of what MCP advertised, not any one
+            # provider's tool schema: this is an introspection flag
+            # and should not depend on which provider is selected,
+            # or on that provider's SDK being installed.
             payload = json.dumps(
-                tools.to_ollama(),
+                tools.to_dicts(),
                 indent=2,
             )
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import sys
 import threading
 from typing import Any
 
@@ -89,12 +88,19 @@ class MCPClient:
         self.transport.start()
 
     def close(self, *, verbose: bool = True) -> None:
-        """Stop the underlying transport."""
+        """Stop the underlying transport.
 
-        output.verbosity(
-            1,
-            f"\nStopping MCP server '{self.name}'..."
-        )
+        `verbose` is honoured here rather than left to
+        output.verbosity()'s own gate: the CLI computes it
+        deliberately (`mcp.close(verbose=args.verbosity > 0)`) to
+        say whether shutdown chatter is wanted at all.
+        """
+
+        if verbose:
+            output.verbosity(
+                1,
+                f"\nStopping MCP server '{self.name}'..."
+            )
 
         self.transport.close()
 

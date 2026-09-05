@@ -1,5 +1,3 @@
-import time
-
 class ListenerPolicy:
     def allow(self, listener, ctx, now):
         if listener.ttl <= 0:

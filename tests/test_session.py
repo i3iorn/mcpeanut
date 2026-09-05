@@ -203,3 +203,109 @@ def test_a_failed_command_handling_call_is_logged_with_context(monkeypatch, capl
     ]
     assert matching
     assert matching[0].prompt == "/whatever"
+
+
+class FakePromptSource:
+    """A prompt_source stand-in: yields prompts from a fixed queue,
+    then None, matching what a real source (terminal or NtfyIO)
+    returns to end the session."""
+
+    def __init__(self, prompts: list[str]):
+        self._prompts = iter(prompts)
+
+    def next_prompt(self) -> str | None:
+        return next(self._prompts, None)
+
+
+def test_a_custom_prompt_source_is_used_instead_of_the_terminal(monkeypatch):
+    """This is the whole point of the prompt_source seam: a caller
+    like NtfyIO can stand in for stdin without InteractiveSession
+    knowing or caring."""
+
+    def fail_on_input(_prompt):
+        raise AssertionError("built-in input() should not be called")
+
+    monkeypatch.setattr("builtins.input", fail_on_input)
+
+    session = InteractiveSession(
+        agent=FakeAgentRunner(),
+        commands=FakeCommandHandler(),
+        columns=80,
+        show_banner=False,
+        prompt_source=FakePromptSource(["hi there"]),
+    )
+
+    session.run()
+
+    assert session.last_answer == "answer to: hi there"
+
+
+def test_response_sink_receives_the_agents_answer():
+    """A response_sink is the only feedback a caller with no
+    terminal of their own gets — it must see the same answer that
+    gets printed."""
+
+    published: list[str] = []
+
+    session = InteractiveSession(
+        agent=FakeAgentRunner(),
+        commands=FakeCommandHandler(),
+        columns=80,
+        show_banner=False,
+        prompt_source=FakePromptSource(["hi there"]),
+        response_sink=published.append,
+    )
+
+    session.run()
+
+    assert published == ["answer to: hi there"]
+
+
+def test_response_sink_receives_agent_run_errors():
+
+    agent = FakeAgentRunner()
+    agent.raise_on_run = RuntimeError("backend exploded")
+
+    published: list[str] = []
+
+    session = InteractiveSession(
+        agent=agent,
+        commands=FakeCommandHandler(),
+        columns=80,
+        show_banner=False,
+        prompt_source=FakePromptSource(["do the thing"]),
+        response_sink=published.append,
+    )
+
+    session.run()
+
+    assert published == ["Error: backend exploded"]
+
+
+def test_response_sink_receives_command_messages():
+    """Without this, a command's own message (an unknown-command
+    hint, a /feedback confirmation, ...) would print to stderr and
+    never reach a caller with no terminal, like an ntfy topic."""
+
+    class UnknownCommandHandler:
+        def handle(self, *args, **kwargs):
+            return CommandResult(
+                handled=True,
+                error=ValueError("nope"),
+                message=["Unknown command: /bogus"],
+            )
+
+    published: list[str] = []
+
+    session = InteractiveSession(
+        agent=FakeAgentRunner(),
+        commands=UnknownCommandHandler(),
+        columns=80,
+        show_banner=False,
+        prompt_source=FakePromptSource(["/bogus"]),
+        response_sink=published.append,
+    )
+
+    session.run()
+
+    assert published == ["Unknown command: /bogus"]

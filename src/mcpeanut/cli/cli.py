@@ -46,6 +46,12 @@ def main() -> int:
             f"--columns must be at least {MIN_COLUMNS}."
         )
 
+    if args.ntfy_topic and args.prompt:
+        parser.error(
+            "--ntfy-topic has no effect with a one-shot prompt; "
+            "it only applies to interactive mode."
+        )
+
     # Checked here rather than with argparse `choices`, which
     # would force the provider registry to be built while the
     # parser is being constructed.
@@ -196,7 +202,8 @@ def main() -> int:
             show_banner=not args.no_banner and not args.silent,
             provider=args.provider,
             orchestrator=orchestrator,
-            feedback_sink=sink
+            feedback_sink=sink,
+            ntfy_topic=args.ntfy_topic,
         )
 
         return 0

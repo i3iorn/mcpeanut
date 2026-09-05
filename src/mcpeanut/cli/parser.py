@@ -377,6 +377,19 @@ def _add_orchestration_arguments(
     )
 
     group.add_argument(
+        "--training-examples",
+        metavar="FILE",
+        default=None,
+        help=(
+            "Append one JSONL training example per tool-matcher "
+            "turn that proposed a tool call, for later fine-tuning "
+            "of a dedicated tool-matching model. Each line records "
+            "the step, the tools that were available, the prompt, "
+            "and the call the model chose. Requires --orchestrate."
+        ),
+    )
+
+    group.add_argument(
         "--parallel-workers",
         type=int,
         default=_DEFAULT_ORCHESTRATION.parallel_workers,

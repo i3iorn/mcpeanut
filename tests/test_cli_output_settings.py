@@ -83,3 +83,24 @@ def test_an_out_of_range_threshold_warns_and_clamps():
         output.set_verbosity(99)
 
     assert output.verbosity_level == 3
+
+
+def test_training_examples_requires_orchestrate():
+    """The writer only exists on the orchestration path, so asking
+    for examples without --orchestrate would silently capture
+    nothing at all."""
+
+    from mcpeanut.cli.parser import build_parser
+
+    parser = build_parser()
+    parsed = parser.parse_args(["--training-examples", "out.jsonl", "hello"])
+
+    assert parsed.training_examples == "out.jsonl"
+    assert parsed.orchestrate is False
+
+
+def test_training_examples_flag_defaults_to_off():
+
+    from mcpeanut.cli.parser import build_parser
+
+    assert build_parser().parse_args([]).training_examples is None

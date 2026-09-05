@@ -1,0 +1,192 @@
+from __future__ import annotations
+
+import argparse
+import json
+
+from ..agent.providers import ModelSettings, available_providers, create_provider
+from ..config import (
+    DEFAULT_CONTEXT_LENGTH,
+    DEFAULT_MAX_OUTPUT_TOKENS,
+    DEFAULT_PROVIDER,
+)
+from ..evaluation import load_eval_cases, run_eval
+from ..evaluation.dataset import EvalDatasetError
+from ..orchestration.tool_matcher import tool_matcher_system_prompt
+
+# ============================================================
+# `mcpeanut eval <dataset.jsonl>`
+# ============================================================
+#
+# Scores a model on the tool-matching task using cases captured
+# by --training-examples. The point is comparability: run it once
+# against the model you have, fine-tune, run it again against the
+# result, and the two numbers are directly comparable because the
+# dataset is frozen and the system prompt comes from the matcher
+# itself rather than a copy.
+#
+
+
+def build_eval_parser() -> argparse.ArgumentParser:
+
+    parser = argparse.ArgumentParser(
+        prog="mcpeanut eval",
+        description=(
+            "Score a model on the tool-matching task, using a JSONL "
+            "dataset captured with --training-examples. Reports tool "
+            "accuracy (right tool) and exact-match accuracy (right "
+            "tool and identical arguments)."
+        ),
+    )
+
+    parser.add_argument(
+        "dataset",
+        help="Path to a JSONL dataset written by --training-examples.",
+    )
+
+    parser.add_argument(
+        "--model",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Model to score. Defaults to the configured tool-matcher "
+            "model, which is the role this dataset describes."
+        ),
+    )
+
+    parser.add_argument(
+        "--provider",
+        default=DEFAULT_PROVIDER,
+        metavar="NAME",
+        help=f"Model backend to run through (default: {DEFAULT_PROVIDER}).",
+    )
+
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Score only the first N cases.",
+    )
+
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help=(
+            "Print the summary as one JSON object instead of a "
+            "report, for diffing two runs or recording in CI."
+        ),
+    )
+
+    parser.add_argument(
+        "--show-failures",
+        type=int,
+        default=10,
+        metavar="N",
+        help="Show at most N failing cases (default: 10; 0 to hide).",
+    )
+
+    return parser
+
+
+def run_eval_command(argv: list[str]) -> int:
+    """Handle `mcpeanut eval ...`. Returns the process exit code."""
+
+    parser = build_eval_parser()
+    args = parser.parse_args(argv)
+
+    if args.provider.strip().lower() not in available_providers():
+        parser.error(
+            f"Unknown --provider {args.provider!r}. Available: "
+            + ", ".join(available_providers())
+        )
+
+    if args.limit is not None and args.limit <= 0:
+        parser.error("--limit must be greater than 0.")
+
+    try:
+        cases, skipped = load_eval_cases(args.dataset, limit=args.limit)
+    except EvalDatasetError as exc:
+        parser.error(str(exc))
+        return 2
+
+    if not cases:
+        print(
+            f"No usable eval cases in '{args.dataset}'. Capture some "
+            "with: mcpeanut --orchestrate --training-examples "
+            f"{args.dataset} '<prompt>'"
+        )
+        return 1
+
+    model = args.model or _default_tool_matcher_model()
+
+    provider = create_provider(
+        args.provider,
+        ModelSettings(
+            model=model,
+            context_length=DEFAULT_CONTEXT_LENGTH,
+            max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
+        ),
+    )
+
+    report = run_eval(
+        provider,
+        cases,
+        system_prompt=tool_matcher_system_prompt(),
+    )
+
+    if args.as_json:
+        print(json.dumps({**report.to_dict(), "skipped_rows": len(skipped)}))
+        return 0
+
+    _print_report(report, skipped=skipped, show_failures=args.show_failures)
+
+    return 0
+
+
+def _default_tool_matcher_model() -> str:
+    """The configured tool-matcher model, which this task describes.
+
+    Imported lazily: OrchestrationConfig reads mcpeanut.yaml at
+    construction, and there is no reason to pay for that when the
+    caller passed --model explicitly.
+    """
+
+    from ..config import DEFAULT_MODEL, OrchestrationConfig
+
+    return OrchestrationConfig().resolved_tool_matcher_model(DEFAULT_MODEL)
+
+
+def _print_report(report, *, skipped, show_failures: int) -> None:
+
+    print(f"\nModel:  {report.model}")
+    print(f"Cases:  {report.total}")
+
+    if skipped:
+        print(f"Skipped rows: {len(skipped)} (unparsable)")
+
+    print(
+        f"\n  tool accuracy   {report.tool_accuracy:6.1%}  "
+        f"({report.tool_correct}/{report.total} chose the right tool)"
+    )
+    print(
+        f"  exact match     {report.exact_match_accuracy:6.1%}  "
+        f"({report.exact_matches}/{report.total} right tool and arguments)"
+    )
+
+    if report.errors:
+        print(f"  provider errors {report.errors}")
+
+    failures = report.failures()
+
+    if failures and show_failures > 0:
+
+        print(f"\nFailures ({len(failures)}):")
+
+        for outcome in failures[:show_failures]:
+            print(f"  - {outcome.case.label}")
+            print(f"      {outcome.describe_failure()}")
+
+        if len(failures) > show_failures:
+            print(f"  ... and {len(failures) - show_failures} more")
+
+    print()

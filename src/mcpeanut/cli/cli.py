@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 from .config_command import run_config_command
+from .eval_command import run_eval_command
 from .interactive_shell import interactive_shell
 from .parser import build_parser
 from mcpeanut.agent import run_agent
@@ -54,6 +55,9 @@ def main() -> int:
     if argv and argv[0] == "config":
         return run_config_command(argv[1:])
 
+    if argv and argv[0] == "eval":
+        return run_eval_command(argv[1:])
+
     parser = build_parser()
     args = parser.parse_args(argv)
 
@@ -68,6 +72,15 @@ def main() -> int:
     if args.columns < MIN_COLUMNS:
         parser.error(
             f"--columns must be at least {MIN_COLUMNS}."
+        )
+
+    # The writer only exists on the orchestration path, so asking
+    # for training examples without --orchestrate would silently
+    # capture nothing at all.
+    if args.training_examples and not args.orchestrate:
+        parser.error(
+            "--training-examples requires --orchestrate: tool-matcher "
+            "examples are only produced by the orchestration pipeline."
         )
 
     if args.ntfy_topic and args.prompt:
@@ -183,6 +196,7 @@ def main() -> int:
                 tools=tools,
                 config=_build_orchestration_config(args, logging_config),
                 provider=args.provider,
+                training_examples_path=args.training_examples,
             )
 
         # ----------------------------------------------------

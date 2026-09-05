@@ -162,6 +162,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="Disable the interactive banner.",
     )
 
+    parser.add_argument(
+        "--ntfy-topic",
+        metavar="TOPIC",
+        default=None,
+        help=(
+            "Listen for prompts on the given ntfy.sh topic instead "
+            "of the terminal, and publish answers back to it — lets "
+            "an interactive session be driven from a phone or "
+            "another machine via push notifications. The topic name "
+            "is the only thing protecting it on the public ntfy.sh "
+            "server, so use an unguessable string. Ignored with a "
+            "one-shot prompt."
+        ),
+    )
+
     verbosity_group = parser.add_mutually_exclusive_group()
 
     verbosity_group.add_argument(

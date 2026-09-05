@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from .command_handler import CommandHandler
 from .agent_runner import AgentRunner
 from .commands import COMMAND_REGISTRY, CommandResult
@@ -7,6 +9,29 @@ from ...logging import get_logger
 _logger = get_logger(__name__)
 
 
+class TerminalPromptSource:
+    """Reads prompts from stdin — the default, interactive-terminal
+    behavior."""
+
+    def next_prompt(self) -> str | None:
+        """Return the next line of input, or None at end of input.
+
+        A Ctrl-C is reported and swallowed rather than ending the
+        session: it returns "" (an empty prompt InteractiveSession
+        already knows to skip) so one interrupted line doesn't take
+        down the whole shell.
+        """
+
+        try:
+            return input(output.PROMPT)
+        except EOFError:
+            print()
+            return None
+        except KeyboardInterrupt:
+            print()
+            return ""
+
+
 class InteractiveSession:
     def __init__(
         self,
@@ -14,12 +39,25 @@ class InteractiveSession:
         commands: CommandHandler,
         columns: int,
         show_banner: bool,
+        prompt_source: object | None = None,
+        response_sink: Callable[[str], None] | None = None,
     ):
         self.agent = agent
         self.commands = commands
         self.columns = columns
         self.show_banner = show_banner
         self.last_answer: str | None = None
+
+        # `prompt_source` only needs a next_prompt() -> str | None
+        # method — TerminalPromptSource by default, or e.g. NtfyIO
+        # to read prompts from an ntfy.sh topic instead of stdin.
+        self.prompt_source = prompt_source or TerminalPromptSource()
+
+        # When set, every answer and error is also handed to this
+        # (e.g. NtfyIO.publish) so a caller with no terminal of
+        # their own — an ntfy topic on a phone — still gets fed
+        # back the result, not just whatever's printed to stderr.
+        self.response_sink = response_sink
 
     def run(self) -> None:
         if self.show_banner:
@@ -33,14 +71,12 @@ class InteractiveSession:
             )
 
         while True:
-            try:
-                prompt = input(output.PROMPT).strip()
-            except EOFError:
-                print()
+            prompt = self.prompt_source.next_prompt()
+
+            if prompt is None:
                 break
-            except KeyboardInterrupt:
-                print()
-                continue
+
+            prompt = prompt.strip()
 
             if not prompt:
                 continue
@@ -74,12 +110,14 @@ class InteractiveSession:
                     },
                 )
                 output.error(str(exc))
+                self._publish(f"Error: {exc}")
                 continue
 
             try:
                 self.last_answer = self.agent.run(prompt)
 
                 output.response(str(self.last_answer), width=self.columns)
+                self._publish(str(self.last_answer))
 
             except KeyboardInterrupt:
                 output.error("Operation interrupted.")
@@ -96,6 +134,19 @@ class InteractiveSession:
                     },
                 )
                 output.error(str(exc))
+                self._publish(f"Error: {exc}")
+
+    def _publish(self, text: str) -> None:
+        """Hand a result to response_sink, if one was given.
+
+        Best-effort by design: NtfyIO.publish() (the current only
+        implementation) already swallows and logs its own failures,
+        so there is nothing more useful to do with an exception here
+        than let it surface like any other bug.
+        """
+
+        if self.response_sink is not None:
+            self.response_sink(text)
 
     def _apply_state(self, result: CommandResult) -> None:
         """
@@ -143,6 +194,7 @@ class InteractiveSession:
         if not result.message:
             if result.break_loop:
                 output.success("Exiting interactive mode.")
+                self._publish("Exiting interactive mode.")
             return
 
         if result.error is not None:
@@ -154,3 +206,11 @@ class InteractiveSession:
 
         for line in result.message:
             status_type(line)
+
+        # A response_sink is the only feedback channel for a caller
+        # with no terminal of their own (e.g. an ntfy topic), so a
+        # command's own message needs the same treatment an agent
+        # answer gets — otherwise something like an unrecognized
+        # command or a /feedback confirmation would be printed here
+        # and never reach them at all.
+        self._publish("\n".join(result.message))

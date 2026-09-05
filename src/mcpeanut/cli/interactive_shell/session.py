@@ -65,7 +65,14 @@ class InteractiveSession:
                     continue
 
             except Exception as exc:
-                _logger.exception(exc, exc_info=True)
+                _logger.exception(
+                    "Command handling failed.",
+                    extra={
+                        "event": "command_handling_failed",
+                        "prompt": prompt,
+                        "error": str(exc),
+                    },
+                )
                 output.error(str(exc))
                 continue
 
@@ -77,6 +84,17 @@ class InteractiveSession:
             except KeyboardInterrupt:
                 output.error("Operation interrupted.")
             except Exception as exc:
+                # Previously unlogged: the full traceback for every
+                # agent-run failure in interactive mode was lost,
+                # leaving only the short message shown to the user.
+                _logger.exception(
+                    "Agent run failed.",
+                    extra={
+                        "event": "interactive_agent_run_failed",
+                        "prompt": prompt,
+                        "error": str(exc),
+                    },
+                )
                 output.error(str(exc))
 
     def _apply_state(self, result: CommandResult) -> None:

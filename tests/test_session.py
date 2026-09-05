@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 from mcpeanut.cli.interactive_shell.commands import CommandResult
 from mcpeanut.cli.interactive_shell.session import InteractiveSession
 
@@ -11,14 +13,31 @@ class FakeAgentRunner:
 
     def __init__(self):
         self.model = "model-a"
+        self.context_length = 1024
+        self.max_output_tokens = 256
         self.switch_calls: list[str] = []
         self.raise_on_switch: Exception | None = None
+        self.raise_on_run: Exception | None = None
 
     def switch_model(self, new_model: str) -> None:
         self.switch_calls.append(new_model)
         if self.raise_on_switch is not None:
             raise self.raise_on_switch
         self.model = new_model
+
+    def run(self, prompt: str) -> str:
+        if self.raise_on_run is not None:
+            raise self.raise_on_run
+        return f"answer to: {prompt}"
+
+
+class FakeCommandHandler:
+    """Always passes the prompt straight to the agent — enough to
+    drive InteractiveSession.run() through the agent-run path
+    without a real CommandHandler."""
+
+    def handle(self, prompt, last_answer, *, context_length, max_output_tokens):
+        return CommandResult(handled=False, pass_to_agent=True)
 
 
 def build_session() -> tuple[InteractiveSession, FakeAgentRunner]:
@@ -116,3 +135,71 @@ def test_render_message_on_break_loop_with_no_message_still_says_something(capsy
     session._render_message(CommandResult(handled=True, break_loop=True))
 
     assert "Exiting interactive mode." in capsys.readouterr().err
+
+
+def run_one_turn(session: InteractiveSession, monkeypatch, prompt: str):
+    """Drive InteractiveSession.run() through exactly one prompt,
+    then end the loop via EOF, the same way a real terminal session
+    ends on Ctrl-D."""
+
+    inputs = iter([prompt])
+
+    def fake_input(_prompt):
+        try:
+            return next(inputs)
+        except StopIteration:
+            raise EOFError
+
+    monkeypatch.setattr("builtins.input", fake_input)
+    session.run()
+
+
+def test_a_failed_agent_run_is_logged_not_just_shown(monkeypatch, caplog, capsys):
+    """Regression lock: this failure path previously had no logging
+    call at all, so the only trace of an agent-run failure in
+    interactive mode was the short message printed to the user —
+    the full traceback was never written anywhere."""
+
+    agent = FakeAgentRunner()
+    agent.raise_on_run = RuntimeError("backend exploded")
+
+    session = InteractiveSession(
+        agent=agent, commands=FakeCommandHandler(), columns=80, show_banner=False
+    )
+
+    with caplog.at_level(logging.ERROR):
+        run_one_turn(session, monkeypatch, "do the thing")
+
+    assert any(
+        getattr(record, "event", None) == "interactive_agent_run_failed"
+        for record in caplog.records
+    )
+    assert "backend exploded" in capsys.readouterr().err
+
+
+def test_a_failed_command_handling_call_is_logged_with_context(monkeypatch, caplog):
+    """The prior version passed the exception object itself as the
+    log message with a redundant exc_info=True; this checks the
+    replacement actually carries useful structured context."""
+
+    class ExplodingCommandHandler:
+        def handle(self, *args, **kwargs):
+            raise RuntimeError("command dispatch exploded")
+
+    session = InteractiveSession(
+        agent=FakeAgentRunner(),
+        commands=ExplodingCommandHandler(),
+        columns=80,
+        show_banner=False,
+    )
+
+    with caplog.at_level(logging.ERROR):
+        run_one_turn(session, monkeypatch, "/whatever")
+
+    matching = [
+        record
+        for record in caplog.records
+        if getattr(record, "event", None) == "command_handling_failed"
+    ]
+    assert matching
+    assert matching[0].prompt == "/whatever"

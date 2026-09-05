@@ -29,7 +29,7 @@ class InteractiveSession:
                 width=self.columns,
                 context_length=self.agent.context_length,
                 max_output_tokens=self.agent.max_output_tokens,
-                commands=[c.name for c in COMMAND_REGISTRY],
+                commands=sorted(c.name for c in COMMAND_REGISTRY),
             )
 
         while True:

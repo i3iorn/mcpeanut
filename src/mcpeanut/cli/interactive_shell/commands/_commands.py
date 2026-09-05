@@ -231,7 +231,7 @@ model_command = InteractiveCommand(
 
 def help_fn(command_input: CommandInput) -> CommandResult:
     output.help(
-        commands=COMMAND_REGISTRY,
+        commands=sorted(COMMAND_REGISTRY, key=lambda c: c.name),
         width=command_input.columns,
     )
 

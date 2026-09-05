@@ -19,7 +19,19 @@ class InteractiveCommand:
     parameters: tuple[CommandParameter, ...] = ()
 
     def __post_init__(self) -> None:
-        COMMAND_REGISTRY.add(self)
+
+        for existing in COMMAND_REGISTRY:
+
+            clash = existing.all_names() & self.all_names()
+
+            if clash:
+                raise ValueError(
+                    f"Command {self.name!r} clashes with already-"
+                    f"registered command {existing.name!r} on "
+                    f"name/alias(es): {sorted(clash)}."
+                )
+
+        COMMAND_REGISTRY.append(self)
 
     def all_names(self) -> set[str]:
         return {self.name, *self.aliases}

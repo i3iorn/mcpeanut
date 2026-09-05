@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime
+
 from mcpeanut.config import SHOW_SPINNER
 from mcpeanut.mcp_client import MCPToolResult
 from mcpeanut.logging import get_logger
@@ -69,6 +71,13 @@ class Agent:
             },
         )
 
+        # Refreshed every run rather than once at construction: an
+        # interactive session can live for hours, and add_context()
+        # replacing the previous value on a repeat key keeps this
+        # from piling up one stale date per turn.
+        self.conversation.add_context(
+            {"current_date": datetime.date.today().isoformat()}
+        )
         self.conversation.add_user(prompt)
 
         output.verbosity(

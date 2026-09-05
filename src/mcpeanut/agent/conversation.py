@@ -62,7 +62,7 @@ class Conversation:
 
         self.limits = limits or ConversationLimits()
         self._messages: list[ConversationMessage] = []
-        self._context_lines: list[str] = []
+        self._context: dict[str, str] = {}
 
         _logger.debug(
             "Conversation object created.",
@@ -80,11 +80,12 @@ class Conversation:
     def system_prompt(self) -> str:
         """The system prompt, including any context added so far."""
 
-        if not self._context_lines:
+        if not self._context:
             return self._base_system_prompt
 
         return "\n".join(
-            [self._base_system_prompt, *self._context_lines]
+            [self._base_system_prompt]
+            + [f"{key}: {value}" for key, value in self._context.items()]
         )
 
     def add_context(self, context: Mapping[str, Any]) -> None:
@@ -92,7 +93,11 @@ class Conversation:
 
         Because the system prompt is carried out of band, context
         can be added at any point in a run rather than only
-        before the first user turn.
+        before the first user turn. Adding the same key again
+        replaces its previous value instead of appending a second
+        line — a caller that refreshes context each turn (e.g. the
+        current date) would otherwise accumulate one stale line per
+        turn for the life of the conversation.
         """
 
         if not context:
@@ -100,15 +105,14 @@ class Conversation:
 
         for key, value in context.items():
 
-            if value is None:
-                continue
-
             if not isinstance(key, str):
                 raise TypeError("context keys must be strings.")
 
-            self._context_lines.append(
-                f"{key}: {self._format_context_value(value)}"
-            )
+            if value is None:
+                self._context.pop(key, None)
+                continue
+
+            self._context[key] = self._format_context_value(value)
 
     # --------------------------------------------------------
     # Messages

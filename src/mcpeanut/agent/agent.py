@@ -71,6 +71,16 @@ class Agent:
             },
         )
 
+        # The executor's "don't repeat a known failure" guard is
+        # meant to stop one run from looping on the same bad call,
+        # not to permanently blacklist it — but self.executor is
+        # built once in __init__ and outlives every run() call in
+        # an interactive session. Without this, a transient failure
+        # (a network blip, a momentarily unavailable server) in one
+        # turn would silently and permanently refuse a legitimate
+        # retry of the exact same call in any later, unrelated turn.
+        self.executor.reset_failure_memory()
+
         # Refreshed every run rather than once at construction: an
         # interactive session can live for hours, and add_context()
         # replacing the previous value on a repeat key keeps this

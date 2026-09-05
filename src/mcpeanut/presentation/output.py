@@ -119,7 +119,7 @@ class Output:
         print(f"✗ {message}", file=sys.stderr)
 
     def verbosity(self, lvl: int, msg: str) -> None:
-        if 0 > lvl > 3:
+        if lvl < 0 or lvl > 3:
             raise ValueError(f"Verbosity levels available is 0-3. Attempted to use {lvl}.")
 
         if not isinstance(msg, str):

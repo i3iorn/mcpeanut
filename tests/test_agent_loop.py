@@ -222,3 +222,58 @@ def test_iteration_limit_is_reported():
     )
 
     assert "maximum number of" in agent.run("go")
+
+
+class FlakyThenHealthyMCP:
+    """Fails the first call to a tool, then succeeds on every call
+    after that — models a transient failure (a network blip, a
+    momentarily unavailable server) that has nothing to do with the
+    call's arguments being wrong."""
+
+    def __init__(self):
+        self.call_count = 0
+
+    def call_tool(self, name, arguments):
+        self.call_count += 1
+        if self.call_count == 1:
+            raise RuntimeError("transient network blip")
+        return text_result(f"{name} ran")
+
+
+def test_a_transient_tool_failure_does_not_permanently_block_a_later_retry():
+    """Regression lock: ToolExecutor's "don't repeat a known
+    failure" cache is documented as scoped to one request, but
+    Agent built its executor once in __init__ and never reset it
+    between run() calls — so a transient failure in one turn of a
+    long-lived interactive session silently and permanently refused
+    a legitimate retry of the exact same call in any later turn,
+    even after the underlying problem was gone."""
+
+    call_1 = NeutralToolCall(id="call_1", name="search", arguments={"q": "x"})
+    call_2 = NeutralToolCall(id="call_2", name="search", arguments={"q": "x"})
+
+    provider = FakeProvider(
+        [
+            FakeMessage(tool_calls=(call_1,)),
+            FakeMessage(content="sorry, that failed"),
+            FakeMessage(tool_calls=(call_2,)),
+            FakeMessage(content="done"),
+        ]
+    )
+    registry = ToolRegistry([tool_def("search")])
+    mcp = FlakyThenHealthyMCP()
+
+    agent = Agent(
+        provider=provider,
+        tools=registry,
+        mcp=mcp,
+        config=AgentConfig(max_iterations=5),
+    )
+
+    agent.run("search for x")
+    agent.run("search for x again")
+
+    # The second run's identical call must actually reach the MCP
+    # server again, not be refused from the first run's failure
+    # memory.
+    assert mcp.call_count == 2

@@ -92,10 +92,20 @@ class HttpTransport:
 
         except urllib.error.HTTPError as exc:
 
-            raw_body = exc.read().decode(
-                "utf-8",
-                errors="replace",
-            )
+            # Reading the error body is itself another network
+            # operation — if the server drops the connection right
+            # after sending the error status, this can raise its
+            # own OSError. That must still surface as the same
+            # RuntimeError the caller expects, just without a body,
+            # rather than an unhandled exception that masks the
+            # original HTTP status entirely.
+            try:
+                raw_body = exc.read().decode(
+                    "utf-8",
+                    errors="replace",
+                )
+            except OSError:
+                raw_body = ""
 
             raise RuntimeError(
                 f"MCP server returned HTTP {exc.code}: "

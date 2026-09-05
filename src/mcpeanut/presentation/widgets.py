@@ -26,6 +26,15 @@ class PeanutWidgets:
     ) -> str:
         content_width = width - 4
 
+        # The model's answer can echo back arbitrary content from a
+        # tool result — including from an MCP server outside our
+        # control — so it's stripped of terminal control sequences
+        # here rather than trusted like mcpeanut's own generated
+        # text. Without this, a tool result containing e.g. an OSC
+        # title-bar sequence or a screen-clear could be replayed
+        # into the user's terminal verbatim.
+        response = self.text.strip_ansi(response)
+
         lines = self.text.wrap(
             response,
             content_width,
@@ -114,14 +123,20 @@ class PeanutWidgets:
         lines: list[str] = []
 
         for index, tool in enumerate(tools, start=1):
+            # Tool name/description come from whatever MCP server
+            # advertised them — outside our control — so they're
+            # stripped of terminal control sequences the same way
+            # response() strips the model's answer.
+            name = self.text.strip_ansi(tool.name) if tool.name else ""
+
             lines.append(
-                f"{index}. {tool.name or '<unknown>'}"
+                f"{index}. {name or '<unknown>'}"
             )
 
             if tool.description:
                 lines.extend(
                     self.text.wrap(
-                        tool.description,
+                        self.text.strip_ansi(tool.description),
                         inner - 3,
                         indent="   ",
                         subsequent_indent="   ",

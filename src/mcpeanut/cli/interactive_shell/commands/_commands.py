@@ -101,11 +101,29 @@ def feedback_fn(command_input: CommandInput) -> CommandResult:
     rating_str = command_input.get("rating")
 
     if rating_str is None:
-        rating_str = input(
-            output.feedback_prompt(
-                width=command_input.columns,
+        # There is no rating argument to fall back to, so this reads
+        # directly from the terminal — which does not exist when the
+        # session is driven by a non-terminal prompt source (e.g.
+        # --ntfy-topic). Nobody will ever answer that prompt, so
+        # `input()` raises EOFError immediately rather than hanging;
+        # a plain Ctrl-C on a real terminal hits the same path via
+        # KeyboardInterrupt. Both are "no rating was given", not a
+        # crash — the caller should supply `/feedback <rating>`
+        # directly when there's no interactive terminal to prompt.
+        try:
+            rating_str = input(
+                output.feedback_prompt(
+                    width=command_input.columns,
+                )
+            ).strip()
+        except (EOFError, KeyboardInterrupt):
+            return CommandResult(
+                handled=True,
+                message=[
+                    "No rating provided; feedback cancelled.",
+                    "Usage: /feedback <rating> [context]",
+                ],
             )
-        ).strip()
 
     try:
         rating = Rating.from_string(rating_str)

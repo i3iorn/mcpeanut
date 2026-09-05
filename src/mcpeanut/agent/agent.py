@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import datetime
-
 from mcpeanut.mcp_client import MCPToolResult
 from mcpeanut.logging import get_logger
 from mcpeanut.mcp_client import MCPToolCaller
@@ -12,6 +10,7 @@ from .tools.serialize import serialize_mcp_tool_result
 from .protocols import ProviderMessage, ProviderClient
 from .config import AgentConfig
 from .conversation import Conversation
+from .runtime_context import runtime_context
 
 _logger = get_logger("agent-runner")
 
@@ -84,9 +83,7 @@ class Agent:
         # interactive session can live for hours, and add_context()
         # replacing the previous value on a repeat key keeps this
         # from piling up one stale date per turn.
-        self.conversation.add_context(
-            {"current_date": datetime.date.today().isoformat()}
-        )
+        self.conversation.add_context(runtime_context())
         self.conversation.add_user(prompt)
 
         output.verbosity(

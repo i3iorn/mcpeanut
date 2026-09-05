@@ -4,6 +4,7 @@ import json
 
 from ..agent.messages import tool_result_message, user_message
 from ..agent.providers import ModelSettings, create_provider
+from ..agent.runtime_context import with_runtime_context
 from ..agent.tools import ToolCall, ToolExecutor, ToolRegistry
 from ..logging import get_logger, get_run_id, run_context
 from ..mcp_client.tool_caller import MCPToolCaller
@@ -182,7 +183,9 @@ class Orchestrator:
                 plan_context = RunContext()
 
                 try:
-                    self._run_plan_to_completion(plan, plan_context)
+                    self._run_plan_to_completion(
+                        plan, plan_context, user_request=prompt
+                    )
 
                 except CircuitBreakerTripped as exc:
 
@@ -332,6 +335,8 @@ class Orchestrator:
         self,
         plan: Plan,
         context: RunContext,
+        *,
+        user_request: str = "",
     ) -> None:
         """
         Run every step of `plan` to completion, dispatching
@@ -376,7 +381,9 @@ class Orchestrator:
 
             results = run_parallel(
                 ready,
-                lambda step: self._execute_step(step, context),
+                lambda step: self._execute_step(
+                    step, context, user_request=user_request
+                ),
                 max_workers=self.config.parallel_workers,
             )
 
@@ -397,6 +404,8 @@ class Orchestrator:
             self,
             step: PlanStep,
             context: RunContext,
+            *,
+            user_request: str = "",
     ) -> StepResult:
 
         logger = get_logger("orchestration.step")
@@ -409,6 +418,7 @@ class Orchestrator:
         messages = self.tool_matcher.initial_messages(
             step,
             context_text=context_text,
+            user_request=user_request,
         )
 
         known_tool_names = {tool.name for tool in self.tools}
@@ -777,7 +787,7 @@ class Orchestrator:
             response = self.synthesizer_client.chat(
                 messages=messages,
                 tools=(),
-                system=_SYNTHESIZER_SYSTEM_PROMPT,
+                system=with_runtime_context(_SYNTHESIZER_SYSTEM_PROMPT),
             )
 
             output.verbosity(3,

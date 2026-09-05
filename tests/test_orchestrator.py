@@ -599,3 +599,99 @@ def test_training_examples_are_written_through_the_real_call_site(tmp_path):
         m for m in example["messages"] if m["role"] == "assistant"
     )
     assert assistant_turn["tool_calls"][0]["function"]["name"] == "search"
+
+
+def test_every_stage_is_told_the_current_date(monkeypatch):
+    """Regression lock: only the plain agent loop injected the
+    current date. None of the three orchestration stages knew what
+    day it was, so the same date-relative prompt ("this week",
+    "how many days until ...") answered correctly in one mode and
+    from the model's training cutoff in the other."""
+
+    import datetime
+
+    orchestrator, _ = build_orchestrator()
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    orchestrator.tool_matcher_client = FakeProvider(
+        [FakeMessage(tool_calls=(call,))]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    orchestrator.run("do the thing")
+
+    today = datetime.date.today().isoformat()
+
+    for provider in (
+        orchestrator.planner_client,
+        orchestrator.tool_matcher_client,
+        orchestrator.synthesizer_client,
+    ):
+        assert provider.calls, "expected at least one chat() call"
+        for record in provider.calls:
+            assert today in (record.system or ""), (
+                "a stage was not told the current date"
+            )
+
+
+def test_the_tool_matcher_sees_the_users_original_request():
+    """Regression lock: the matcher only ever saw the planner's
+    paraphrase of a step ("Step: ..."), yet it is the stage that
+    picks the concrete tool arguments. Anything the planner
+    compressed away — an exact filename, path, or value — was
+    unrecoverable at exactly the moment it mattered."""
+
+    orchestrator, _ = build_orchestrator()
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan("look at the file"))]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    orchestrator.tool_matcher_client = FakeProvider(
+        [FakeMessage(tool_calls=(call,))]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    prompt = "read /etc/hosts.backup.2019 and tell me the second line"
+    orchestrator.run(prompt)
+
+    matcher_prompt = orchestrator.tool_matcher_client.calls[0].messages[0]["content"]
+
+    assert prompt in matcher_prompt
+    # The step must still be the instruction, not the whole request.
+    assert "Step: look at the file" in matcher_prompt
+
+
+def test_the_step_stays_the_last_thing_the_matcher_reads():
+    """Ordering matters: background first, the step it must
+    actually satisfy last."""
+
+    from mcpeanut.orchestration.models import PlanStep
+    from mcpeanut.orchestration.tool_matcher import ToolMatcher
+
+    messages = ToolMatcher(provider=None).initial_messages(
+        PlanStep(step_id="1", description="do the step", depends_on=()),
+        context_text="Context from prior steps:\n- Step '0': done",
+        user_request="the original request",
+    )
+
+    content = messages[0]["content"]
+
+    assert content.index("the original request") < content.index("prior steps")
+    assert content.index("prior steps") < content.index("Step: do the step")
+    assert content.rstrip().endswith("Step: do the step")

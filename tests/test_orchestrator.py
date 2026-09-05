@@ -5,12 +5,13 @@ import json
 from mcpeanut.agent.messages import NeutralToolCall
 from mcpeanut.agent.tools import ToolRegistry
 from mcpeanut.config import OrchestrationConfig
+from mcpeanut.mcp_client import MCPToolResult
 from mcpeanut.orchestration import Orchestrator
 
 from fakes import FakeMCP, FakeMessage, FakeProvider, text_result, tool_def
 
 
-def build_orchestrator(*, tools=("search",)):
+def build_orchestrator(*, tools=("search",), config=None):
     """An Orchestrator with all three stage clients swapped for fakes.
 
     Orchestrator constructs its stage clients from --provider in
@@ -29,7 +30,7 @@ def build_orchestrator(*, tools=("search",)):
         default_model="m",
         mcp=mcp,
         tools=registry,
-        config=OrchestrationConfig(),
+        config=config or OrchestrationConfig(),
     )
 
     return orchestrator, mcp
@@ -143,7 +144,208 @@ def test_matcher_retries_on_an_invalid_tool_call():
     assert result.success
     assert mcp.calls == [("search", {})]
 
-    # The matcher's second attempt must have seen the correction
-    # nudge, appended as a plain user message via the shared builder.
+    # The correction must be a tool message answering the exact
+    # call that was invalid, not a bare user message — an
+    # assistant turn with tool_calls needs an answering tool
+    # message for any provider that enforces that pairing.
     second_call_messages = orchestrator.tool_matcher_client.calls[1].messages
-    assert "invalid" in second_call_messages[-1]["content"]
+    correction = second_call_messages[-1]
+    assert correction["role"] == "tool"
+    assert correction["tool_call_id"] == "call_0_a"
+    assert "invalid" in correction["content"]
+
+
+def test_a_provider_failure_during_tool_matching_is_retried_not_fatal():
+    """A dropped connection during tool-matching used to propagate
+    straight out of run(), crashing the whole orchestrated request
+    instead of being retried like every other failure mode here."""
+
+    orchestrator, mcp = build_orchestrator()
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    good_call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    orchestrator.tool_matcher_client = FakeProvider(
+        [RuntimeError("connection reset"), FakeMessage(tool_calls=(good_call,))]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    result = orchestrator.run("do the thing")
+
+    assert result.success
+    assert result.answer == "final answer"
+    assert len(orchestrator.tool_matcher_client.calls) == 2
+
+
+def test_a_provider_failure_during_planning_is_retried():
+
+    orchestrator, mcp = build_orchestrator()
+
+    orchestrator.planner_client = FakeProvider(
+        [RuntimeError("timed out"), FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    orchestrator.tool_matcher_client = FakeProvider(
+        [FakeMessage(tool_calls=(call,))]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    result = orchestrator.run("do the thing")
+
+    assert result.success
+    assert len(orchestrator.planner_client.calls) == 2
+
+
+def test_a_provider_failure_during_synthesis_falls_back_to_step_summaries():
+    """Every step already succeeded by the time synthesis runs;
+    losing that because the write-up call failed would report a
+    working run as a crash instead of falling back like an empty
+    synthesizer reply already does."""
+
+    orchestrator, mcp = build_orchestrator()
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan("do the thing"))]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    orchestrator.tool_matcher_client = FakeProvider(
+        [FakeMessage(tool_calls=(call,))]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider([RuntimeError("backend down")])
+
+    result = orchestrator.run("do the thing")
+
+    assert result.success
+    assert "search ran" in result.answer
+
+
+def test_replan_context_includes_completed_steps_and_full_attempt_history():
+    """Replanning used to see only the failed step's last error.
+    It should also see everything that already succeeded, and every
+    attempt that failed differently along the way."""
+
+    orchestrator, mcp = build_orchestrator(
+        tools=("fetch", "send"),
+        config=OrchestrationConfig(max_step_retries=1),
+    )
+
+    two_step_plan = json.dumps(
+        {
+            "steps": [
+                {"id": "a", "description": "fetch the data", "depends_on": []},
+                {"id": "b", "description": "send the result", "depends_on": ["a"]},
+            ]
+        }
+    )
+    revised_plan = json.dumps(
+        {"steps": [{"id": "c", "description": "retry sending", "depends_on": []}]}
+    )
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=two_step_plan), FakeMessage(content=revised_plan)]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    fetch_call = NeutralToolCall(id="call_fetch", name="fetch", arguments={})
+
+    bad_send = NeutralToolCall(
+        id="call_send_1", name="send", arguments={"unexpected": "x"}
+    )
+    failing_send = NeutralToolCall(id="call_send_2", name="send", arguments={})
+    retry_call = NeutralToolCall(id="call_retry", name="fetch", arguments={})
+
+    orchestrator.tool_matcher_client = FakeProvider(
+        [
+            FakeMessage(tool_calls=(fetch_call,)),
+            FakeMessage(tool_calls=(bad_send,)),
+            FakeMessage(tool_calls=(failing_send,)),
+            FakeMessage(tool_calls=(retry_call,)),
+        ]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    mcp.results["send"] = MCPToolResult.error("SMTP connection refused")
+
+    result = orchestrator.run("fetch and send")
+
+    assert result.success
+
+    replan_prompt = orchestrator.planner_client.calls[1].messages[-1]["content"]
+
+    # The successful "fetch" step's output must be visible so the
+    # replanned steps can build on it instead of redoing it blind.
+    assert "fetch ran" in replan_prompt
+
+    # Both distinct failure modes for the "send" step must appear,
+    # not just the last one.
+    assert "Unexpected argument" in replan_prompt
+    assert "SMTP connection refused" in replan_prompt
+
+
+def test_run_resets_tool_failure_memory_between_calls():
+    """One Orchestrator instance serves every prompt in an
+    interactive session; a tool failure in the first prompt must
+    not permanently block retrying the same call in a later,
+    unrelated prompt (integration-level companion to the direct
+    ToolExecutor test in test_tool_executor.py)."""
+
+    orchestrator, mcp = build_orchestrator(
+        tools=("flaky",),
+        config=OrchestrationConfig(max_step_retries=0, max_replans=0),
+    )
+    mcp.raises["flaky"] = RuntimeError("connection reset")
+
+    call = NeutralToolCall(id="call_0", name="flaky", arguments={})
+
+    orchestrator.planner_client = FakeProvider([FakeMessage(content=one_step_plan())])
+    orchestrator.planner.provider = orchestrator.planner_client
+    orchestrator.tool_matcher_client = FakeProvider([FakeMessage(tool_calls=(call,))])
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+    orchestrator.synthesizer_client = FakeProvider([])  # unreached: run fails first
+
+    first = orchestrator.run("do the flaky thing")
+    assert not first.success
+
+    # Simulate the flakiness having cleared, as a real backend would.
+    del mcp.raises["flaky"]
+
+    orchestrator.planner_client = FakeProvider([FakeMessage(content=one_step_plan())])
+    orchestrator.planner.provider = orchestrator.planner_client
+    orchestrator.tool_matcher_client = FakeProvider([FakeMessage(tool_calls=(call,))])
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="second run answer")]
+    )
+
+    second = orchestrator.run("do the flaky thing again")
+
+    assert second.success
+    assert second.answer == "second run answer"
+
+    # Two calls must have reached the MCP server: the failed first
+    # attempt and the successful second-run attempt. If failure
+    # memory had leaked across runs, the second would have been
+    # short-circuited before ever reaching mcp.call_tool, and this
+    # would be 1.
+    assert len(mcp.calls) == 2

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from ..agent.messages import tool_result_message, user_message
 from ..agent.providers import ModelSettings, create_provider
 from ..agent.tools import ToolCall, ToolExecutor, ToolRegistry
@@ -479,9 +481,14 @@ class Orchestrator:
                     )
                 )
 
+                # Naming the tools again costs nothing and removes
+                # any need for the model to recall them from the
+                # native tool schema alone, several turns into a
+                # retry loop.
                 messages.append(
                     user_message(
-                        "You must call one of the available tools. Try again."
+                        "You must call one of the available tools: "
+                        f"{', '.join(sorted(known_tool_names))}. Try again."
                     )
                 )
 
@@ -545,11 +552,29 @@ class Orchestrator:
                 # answering tool message, not a bare user message
                 # — otherwise the conversation is malformed for
                 # any provider that enforces that pairing.
+                #
+                # When the tool itself is known (the failure is in
+                # its arguments, not its name — an unknown-tool
+                # error already names every available tool via
+                # validate_tool_call's own message), restate its
+                # schema inline. The model saw it once via native
+                # tool-calling before the first attempt; repeating
+                # it in-context is cheap insurance against losing
+                # track of it partway through a retry loop.
+                schema_note = ""
+
+                if tool_def is not None:
+                    schema_note = (
+                        f" {proposal.name}'s expected schema: "
+                        f"{json.dumps(tool_def.input_schema, ensure_ascii=False)}."
+                    )
+
                 messages.append(
                     tool_result_message(
                         "That tool call was invalid: "
                         f"{'; '.join(validation_errors)}. "
-                        "Call an appropriate tool again, correcting these issues.",
+                        "Call an appropriate tool again, correcting these "
+                        f"issues.{schema_note}",
                         tool_call_id=raw_call.id,
                         name=raw_call.name,
                     )

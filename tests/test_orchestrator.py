@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from mcpeanut.agent.messages import NeutralToolCall
-from mcpeanut.agent.tools import ToolRegistry
+from mcpeanut.agent.tools import ToolDefinition, ToolRegistry
 from mcpeanut.config import OrchestrationConfig
 from mcpeanut.mcp_client import MCPToolResult
 from mcpeanut.orchestration import Orchestrator
@@ -11,7 +11,7 @@ from mcpeanut.orchestration import Orchestrator
 from fakes import FakeMCP, FakeMessage, FakeProvider, text_result, tool_def
 
 
-def build_orchestrator(*, tools=("search",), config=None):
+def build_orchestrator(*, tools=("search",), tool_defs=None, config=None):
     """An Orchestrator with all three stage clients swapped for fakes.
 
     Orchestrator constructs its stage clients from --provider in
@@ -19,11 +19,18 @@ def build_orchestrator(*, tools=("search",), config=None):
     -> match -> execute -> synthesize pipeline; fakes are wired in
     afterwards and the internal Planner/ToolMatcher objects are
     repointed at them to match.
+
+    Pass `tool_defs` (a list of ToolDefinition) instead of `tools`
+    when a test needs a non-trivial input_schema; `tools` stays the
+    simple case for tests that only care about the tool's name.
     """
 
-    registry = ToolRegistry([tool_def(name) for name in tools])
+    tool_defs = tool_defs if tool_defs is not None else [tool_def(name) for name in tools]
+    names = [t.name for t in tool_defs]
+
+    registry = ToolRegistry(tool_defs)
     mcp = FakeMCP(
-        results={name: text_result(f"{name} ran") for name in tools}
+        results={name: text_result(f"{name} ran") for name in names}
     )
 
     orchestrator = Orchestrator(
@@ -153,6 +160,89 @@ def test_matcher_retries_on_an_invalid_tool_call():
     assert correction["role"] == "tool"
     assert correction["tool_call_id"] == "call_0_a"
     assert "invalid" in correction["content"]
+
+
+def test_invalid_tool_call_correction_restates_the_schema():
+    """The correction should remind the model of the tool's schema,
+    not just describe the violation — cheap insurance against a
+    model that's lost track of the schema partway through retries."""
+
+    search_def = ToolDefinition(
+        name="search",
+        description="Find things.",
+        input_schema={
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    )
+
+    orchestrator, mcp = build_orchestrator(tool_defs=[search_def])
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    missing_required = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    good_call = NeutralToolCall(
+        id="call_1_b", name="search", arguments={"query": "x"}
+    )
+
+    orchestrator.tool_matcher_client = FakeProvider(
+        [
+            FakeMessage(tool_calls=(missing_required,)),
+            FakeMessage(tool_calls=(good_call,)),
+        ]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    result = orchestrator.run("do the thing")
+
+    assert result.success
+
+    correction = orchestrator.tool_matcher_client.calls[1].messages[-1]
+    assert "query" in correction["content"]
+    assert json.dumps(search_def.input_schema) in correction["content"]
+
+
+def test_no_tool_call_correction_names_the_available_tools():
+    """The generic "call a tool" nudge should name the tools, not
+    make the model recall them from the native schema alone."""
+
+    orchestrator, mcp = build_orchestrator(tools=("search", "lookup"))
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    good_call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+
+    orchestrator.tool_matcher_client = FakeProvider(
+        [
+            FakeMessage(content="I don't think I need a tool for this."),
+            FakeMessage(tool_calls=(good_call,)),
+        ]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    result = orchestrator.run("do the thing")
+
+    assert result.success
+
+    nudge = orchestrator.tool_matcher_client.calls[1].messages[-1]
+    assert nudge["role"] == "user"
+    assert "search" in nudge["content"]
+    assert "lookup" in nudge["content"]
 
 
 def test_a_provider_failure_during_tool_matching_is_retried_not_fatal():

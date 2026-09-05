@@ -8,6 +8,7 @@ from ..agent.messages import (
     user_message,
 )
 from ..agent.protocols import ProviderClient
+from ..agent.runtime_context import with_runtime_context
 from ..agent.tools import ToolRegistry
 from ..config import OrchestrationConfig
 from .models import Plan, PlanningError
@@ -146,7 +147,7 @@ class Planner:
                 response = self.provider.chat(
                     messages=messages,
                     tools=(),
-                    system=_PLANNER_SYSTEM_PROMPT,
+                    system=with_runtime_context(_PLANNER_SYSTEM_PROMPT),
                 )
 
             except Exception as exc:

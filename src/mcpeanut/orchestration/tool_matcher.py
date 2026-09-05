@@ -10,6 +10,7 @@ from ..agent.messages import (
     user_message,
 )
 from ..agent.protocols import ProviderClient
+from ..agent.runtime_context import with_runtime_context
 from ..agent.tools import ToolDefinition
 from ..logging import get_logger
 from ..presentation import output
@@ -47,20 +48,43 @@ class ToolMatcher:
         step: PlanStep,
         *,
         context_text: str,
+        user_request: str = "",
     ) -> list[ConversationMessage]:
         """Build the matcher's opening messages for one step.
 
         The system prompt is not one of them: it is passed to
         chat() out of band so each adapter can place it where
         its API wants it.
+
+        `user_request` is the prompt the person actually typed.
+        This stage is the one that picks the concrete tool and its
+        arguments, but the step description it works from is the
+        planner's paraphrase — so anything the planner compressed
+        away (an exact filename, a path, a number, a qualifier) is
+        unrecoverable here without the original wording. Including
+        it costs one line and is the difference between calling a
+        tool with the user's actual value and calling it with the
+        planner's approximation of it.
+
+        It is labelled as background and placed before the step so
+        the step stays the instruction: the matcher must satisfy
+        *this step*, not re-attempt the whole request.
         """
 
-        user_content = f"Step: {step.description}"
+        sections: list[str] = []
+
+        if user_request:
+            sections.append(
+                "The user's overall request (for context — "
+                f"satisfy only the step below):\n{user_request}"
+            )
 
         if context_text:
-            user_content = f"{context_text}\n\n{user_content}"
+            sections.append(context_text)
 
-        return [user_message(user_content)]
+        sections.append(f"Step: {step.description}")
+
+        return [user_message("\n\n".join(sections))]
 
     def propose(
         self,
@@ -85,7 +109,7 @@ class ToolMatcher:
         response = self.provider.chat(
             messages=messages,
             tools=tools,
-            system=_TOOL_MATCHER_SYSTEM_PROMPT,
+            system=with_runtime_context(_TOOL_MATCHER_SYSTEM_PROMPT),
         )
 
         messages.append(response.to_conversation_message())

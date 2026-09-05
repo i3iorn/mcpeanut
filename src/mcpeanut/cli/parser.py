@@ -21,207 +21,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
 
-    parser.add_argument(
-        "prompt",
-        nargs="?",
-        help=(
-            "Prompt to execute. If omitted, "
-            "an interactive shell is started."
-        ),
-    )
-
-    parser.add_argument(
-        "--provider",
-        default=DEFAULT_PROVIDER,
-        metavar="NAME",
-        help=(
-            "Model backend to run every model call through "
-            f"(default: {DEFAULT_PROVIDER}). Pass an unknown "
-            "name to see the ones available."
-        ),
-    )
-
-    parser.add_argument(
-        "--model",
-        default=DEFAULT_MODEL,
-        help=(
-            f"Model name, as the selected --provider spells it "
-            f"(default: {DEFAULT_MODEL})"
-        ),
-    )
-
-    parser.add_argument(
-        "--server",
-        default=None,
-        help=(
-            "Executable of a local MCP server to launch, used "
-            "when --servers-file is not given, e.g. --server python. "
-            "Requires --server-arg/--cwd for anything beyond a "
-            "bare command."
-        ),
-    )
-
-    parser.add_argument(
-        "--server-arg",
-        action="append",
-        dest="server_args",
-        help=(
-            "Argument passed to the local MCP server started via "
-            "--server. Can be specified multiple times. "
-            "Ignored when --servers-file is given."
-        ),
-    )
-
-    parser.add_argument(
-        "--cwd",
-        default=None,
-        help=(
-            "Working directory for the local MCP server started "
-            "via --server. Ignored when --servers-file is given."
-        ),
-    )
-
-    parser.add_argument(
-        "--servers-file",
-        default=None,
-        help=(
-            "Path to a JSON file registering one or more local "
-            "and/or remote MCP servers. When given, --server/"
-            "--server-arg/--cwd are ignored. See config/__init__.py for "
-            "the file format."
-        ),
-    )
-
-    parser.add_argument(
-        "--remote",
-        action="append",
-        dest="remote_servers",
-        metavar="NAME=URL",
-        help=(
-            "Register an additional remote MCP server reached "
-            "over HTTP, e.g. --remote search=https://example.com/mcp. "
-            "For a server reached over raw TCP instead, use "
-            "--servers-file with a 'tcp' entry. Can be specified "
-            "multiple times, and combined with either --server or "
-            "--servers-file. On its own, one or more --remote flags "
-            "are enough to run mcpeanut with no local server at all."
-        ),
-    )
-
-    parser.add_argument(
-        "--max-iterations",
-        type=int,
-        default=DEFAULT_MAX_ITERATIONS,
-        help=(
-            "Maximum agent/tool iterations "
-            f"(default: {DEFAULT_MAX_ITERATIONS})."
-        ),
-    )
-
-    parser.add_argument(
-        "--columns",
-        type=int,
-        default=CLI_COLUMNS,
-        help=(
-            "CLI output width in columns "
-            f"(default: {CLI_COLUMNS})."
-        ),
-    )
-
-    parser.add_argument(
-        "--full-width",
-        action="store_true",
-        help=(
-            "Use the full width of the terminal"
-        )
-    )
-
-    parser.add_argument(
-        "--tools",
-        action="store_true",
-        help="List MCP tools and exit.",
-    )
-
-    parser.add_argument(
-        "--tools-json",
-        nargs="?",
-        const=True,
-        default=False,
-        metavar="FILE",
-        help=(
-            "Print a JSON array of every discovered tool's "
-            "definition (name, description, input schema) and "
-            "exit. With no value, prints to stdout. Given a "
-            "FILE path, writes the JSON there instead."
-        ),
-    )
-
-    parser.add_argument(
-        "--no-banner",
-        action="store_true",
-        help="Disable the interactive banner.",
-    )
-
-    parser.add_argument(
-        "--ntfy-topic",
-        metavar="TOPIC",
-        default=None,
-        help=(
-            "Listen for prompts on the given ntfy.sh topic instead "
-            "of the terminal, and publish answers back to it — lets "
-            "an interactive session be driven from a phone or "
-            "another machine via push notifications. The topic name "
-            "is the only thing protecting it on the public ntfy.sh "
-            "server, so use an unguessable string. Ignored with a "
-            "one-shot prompt."
-        ),
-    )
-
-    verbosity_group = parser.add_mutually_exclusive_group()
-
-    verbosity_group.add_argument(
-        "-v",
-        action="count",
-        default=0,
-        dest="verbosity",
-        help=(
-            "Increase progress output. Repeatable: -v for "
-            "high-level milestones, -vv to also show per-tool-call/"
-            "per-step detail, -vvv for full detail (raw arguments "
-            "and raw model output). Cannot be combined with "
-            "--silent."
-        ),
-    )
-
-    verbosity_group.add_argument(
-        "--silent",
-        action="store_true",
-        help=(
-            "Suppress all output except the final response: no "
-            "banner, no spinner, no progress/status messages. "
-            "Cannot be combined with -v."
-        ),
-    )
-
-    parser.add_argument(
-        "--context-length",
-        type=int,
-        default=DEFAULT_CONTEXT_LENGTH,
-        help=(
-            "Context window in tokens "
-            f"(default: {DEFAULT_CONTEXT_LENGTH})."
-        ),
-    )
-
-    parser.add_argument(
-        "--max-output-tokens",
-        type=int,
-        default=DEFAULT_MAX_OUTPUT_TOKENS,
-        help=(
-            "Maximum output tokens "
-            f"(default: {DEFAULT_MAX_OUTPUT_TOKENS})."
-        ),
-    )
+    _add_model_arguments(parser)
+    _add_server_arguments(parser)
+    _add_introspection_arguments(parser)
+    _add_output_arguments(parser)
+    _add_budget_arguments(parser)
 
     _add_logging_arguments(parser)
     _add_orchestration_arguments(parser)
@@ -401,3 +205,238 @@ def _add_orchestration_arguments(
     # --log-file/--log-format/--log-level live in the "logging"
     # group (_add_logging_arguments) since they're app-wide now,
     # not orchestration-specific.
+
+
+def _add_model_arguments(
+    parser: argparse.ArgumentParser,
+) -> None:
+    """The prompt itself, and which model/provider answers it."""
+
+    parser.add_argument(
+        "prompt",
+        nargs="?",
+        help=(
+            "Prompt to execute. If omitted, "
+            "an interactive shell is started."
+        ),
+    )
+
+    parser.add_argument(
+        "--provider",
+        default=DEFAULT_PROVIDER,
+        metavar="NAME",
+        help=(
+            "Model backend to run every model call through "
+            f"(default: {DEFAULT_PROVIDER}). Pass an unknown "
+            "name to see the ones available."
+        ),
+    )
+
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_MODEL,
+        help=(
+            f"Model name, as the selected --provider spells it "
+            f"(default: {DEFAULT_MODEL})"
+        ),
+    )
+
+
+def _add_server_arguments(
+    parser: argparse.ArgumentParser,
+) -> None:
+    """Where MCP tools come from: a local subprocess, a
+    servers-file, or remote entries. See cli/base.py for how these
+    combine and which takes precedence."""
+
+    parser.add_argument(
+        "--server",
+        default=None,
+        help=(
+            "Executable of a local MCP server to launch, used "
+            "when --servers-file is not given, e.g. --server python. "
+            "Requires --server-arg/--cwd for anything beyond a "
+            "bare command."
+        ),
+    )
+
+    parser.add_argument(
+        "--server-arg",
+        action="append",
+        dest="server_args",
+        help=(
+            "Argument passed to the local MCP server started via "
+            "--server. Can be specified multiple times. "
+            "Ignored when --servers-file is given."
+        ),
+    )
+
+    parser.add_argument(
+        "--cwd",
+        default=None,
+        help=(
+            "Working directory for the local MCP server started "
+            "via --server. Ignored when --servers-file is given."
+        ),
+    )
+
+    parser.add_argument(
+        "--servers-file",
+        default=None,
+        help=(
+            "Path to a JSON file registering one or more local "
+            "and/or remote MCP servers. When given, --server/"
+            "--server-arg/--cwd are ignored. See config/__init__.py for "
+            "the file format."
+        ),
+    )
+
+    parser.add_argument(
+        "--remote",
+        action="append",
+        dest="remote_servers",
+        metavar="NAME=URL",
+        help=(
+            "Register an additional remote MCP server reached "
+            "over HTTP, e.g. --remote search=https://example.com/mcp. "
+            "For a server reached over raw TCP instead, use "
+            "--servers-file with a 'tcp' entry. Can be specified "
+            "multiple times, and combined with either --server or "
+            "--servers-file. On its own, one or more --remote flags "
+            "are enough to run mcpeanut with no local server at all."
+        ),
+    )
+
+    parser.add_argument(
+        "--max-iterations",
+        type=int,
+        default=DEFAULT_MAX_ITERATIONS,
+        help=(
+            "Maximum agent/tool iterations "
+            f"(default: {DEFAULT_MAX_ITERATIONS})."
+        ),
+    )
+
+    parser.add_argument(
+        "--columns",
+        type=int,
+        default=CLI_COLUMNS,
+        help=(
+            "CLI output width in columns "
+            f"(default: {CLI_COLUMNS})."
+        ),
+    )
+
+    parser.add_argument(
+        "--full-width",
+        action="store_true",
+        help=(
+            "Use the full width of the terminal"
+        )
+    )
+
+
+def _add_introspection_arguments(
+    parser: argparse.ArgumentParser,
+) -> None:
+    """Flags that report what mcpeanut found and exit without
+    running the agent."""
+
+    parser.add_argument(
+        "--tools",
+        action="store_true",
+        help="List MCP tools and exit.",
+    )
+
+    parser.add_argument(
+        "--tools-json",
+        nargs="?",
+        const=True,
+        default=False,
+        metavar="FILE",
+        help=(
+            "Print a JSON array of every discovered tool's "
+            "definition (name, description, input schema) and "
+            "exit. With no value, prints to stdout. Given a "
+            "FILE path, writes the JSON there instead."
+        ),
+    )
+
+
+def _add_output_arguments(
+    parser: argparse.ArgumentParser,
+) -> None:
+    """What reaches the terminal, and where prompts come from."""
+
+    parser.add_argument(
+        "--no-banner",
+        action="store_true",
+        help="Disable the interactive banner.",
+    )
+
+    parser.add_argument(
+        "--ntfy-topic",
+        metavar="TOPIC",
+        default=None,
+        help=(
+            "Listen for prompts on the given ntfy.sh topic instead "
+            "of the terminal, and publish answers back to it — lets "
+            "an interactive session be driven from a phone or "
+            "another machine via push notifications. The topic name "
+            "is the only thing protecting it on the public ntfy.sh "
+            "server, so use an unguessable string. Ignored with a "
+            "one-shot prompt."
+        ),
+    )
+
+    verbosity_group = parser.add_mutually_exclusive_group()
+
+    verbosity_group.add_argument(
+        "-v",
+        action="count",
+        default=0,
+        dest="verbosity",
+        help=(
+            "Increase progress output. Repeatable: -v for "
+            "high-level milestones, -vv to also show per-tool-call/"
+            "per-step detail, -vvv for full detail (raw arguments "
+            "and raw model output). Cannot be combined with "
+            "--silent."
+        ),
+    )
+
+    verbosity_group.add_argument(
+        "--silent",
+        action="store_true",
+        help=(
+            "Suppress all output except the final response: no "
+            "banner, no spinner, no progress/status messages. "
+            "Cannot be combined with -v."
+        ),
+    )
+
+
+def _add_budget_arguments(
+    parser: argparse.ArgumentParser,
+) -> None:
+    """Per-request limits handed to the model."""
+
+    parser.add_argument(
+        "--context-length",
+        type=int,
+        default=DEFAULT_CONTEXT_LENGTH,
+        help=(
+            "Context window in tokens "
+            f"(default: {DEFAULT_CONTEXT_LENGTH})."
+        ),
+    )
+
+    parser.add_argument(
+        "--max-output-tokens",
+        type=int,
+        default=DEFAULT_MAX_OUTPUT_TOKENS,
+        help=(
+            "Maximum output tokens "
+            f"(default: {DEFAULT_MAX_OUTPUT_TOKENS})."
+        ),
+    )

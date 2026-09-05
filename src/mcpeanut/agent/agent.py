@@ -1,15 +1,14 @@
 from __future__ import annotations
 
-from mcpeanut.mcp_client import MCPToolResult
 from mcpeanut.logging import get_logger
 from mcpeanut.mcp_client import MCPToolCaller
 from mcpeanut.presentation import output
 from mcpeanut.presentation.spinner import Spinner
-from .tools import ToolCall, ToolRegistry, ToolExecutor
-from .tools.serialize import serialize_mcp_tool_result
+from .tools import ToolRegistry, ToolExecutor
 from .protocols import ProviderMessage, ProviderClient
 from .config import AgentConfig
 from .conversation import Conversation
+from .tool_runner import ToolRunner
 from .runtime_context import runtime_context
 
 _logger = get_logger("agent-runner")
@@ -40,6 +39,8 @@ class Agent:
             mcp=mcp,
             registry=tools,
         )
+
+        self.tool_runner = ToolRunner(self.executor)
 
         _logger.debug(
             "Agent initialized.",
@@ -187,7 +188,9 @@ class Agent:
                     },
                 )
 
-                self._execute_tools(response)
+                self.tool_runner.run_tool_calls(
+                    response, self.conversation
+                )
                 continue
 
             # ------------------------------------------------
@@ -306,100 +309,6 @@ class Agent:
     # ========================================================
     # Tool execution
     # ========================================================
-
-    def _execute_tools(
-        self,
-        response: ProviderMessage,
-    ) -> None:
-        """Execute all tools requested by the model."""
-
-        for raw_tool_call in response.tool_calls:
-
-            tool_call = ToolCall(
-                name=raw_tool_call.name,
-                arguments=raw_tool_call.arguments,
-                id=raw_tool_call.id,
-            )
-
-            _logger.info(
-                "Executing tool call.",
-                extra={
-                    "event": "agent_tool_call",
-                    "tool_name": tool_call.name,
-                    "tool_call_id": tool_call.id,
-                    "arguments": tool_call.arguments,
-                },
-            )
-
-            result = self._execute_tool(tool_call)
-
-            # The id ties this result back to the call above, so a
-            # turn requesting several tools stays unambiguous.
-            self.conversation.add_tool_result(
-                serialize_mcp_tool_result(result),
-                tool_call_id=tool_call.id,
-                name=tool_call.name,
-            )
-
-    def _execute_tool(
-        self,
-        tool_call: object,
-    ) -> MCPToolResult:
-        """Execute a single tool call."""
-
-        if not isinstance(tool_call, ToolCall):
-
-            _logger.warning(
-                "Invalid tool call received.",
-                extra={
-                    "event": "agent_invalid_tool_call",
-                    "tool_call_repr": repr(tool_call),
-                },
-            )
-
-            return MCPToolResult.error(
-                "The model returned an invalid tool call."
-            )
-
-        _logger.debug(
-            "Calling tool.",
-            extra={
-                "event": "agent_tool_call_start",
-                "tool_name": tool_call.name,
-                "arguments": tool_call.arguments,
-                "signature": tool_call.signature,
-            },
-        )
-
-        try:
-            result = self.executor.execute(tool_call)
-
-        except Exception as exc:
-
-            _logger.exception(
-                "Tool raised unexpected exception.",
-                extra={
-                    "event": "agent_tool_exception",
-                    "tool_name": tool_call.name,
-                    "error": str(exc),
-                },
-            )
-
-            return MCPToolResult.error(
-                f"Tool '{tool_call.name}' failed: {exc}"
-            )
-
-        _logger.info(
-            "Tool execution completed.",
-            extra={
-                "event": "agent_tool_call_completed",
-                "tool_name": tool_call.name,
-                "is_error": result.is_error,
-                "result_preview": result.text[:200],
-            },
-        )
-
-        return result
 
     # ========================================================
     # Empty responses

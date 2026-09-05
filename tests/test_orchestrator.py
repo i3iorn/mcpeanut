@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 
 from mcpeanut.agent.messages import NeutralToolCall
-from mcpeanut.agent.tools import ToolRegistry
+from mcpeanut.agent.tools import ToolDefinition, ToolRegistry
 from mcpeanut.config import OrchestrationConfig
 from mcpeanut.mcp_client import MCPToolResult
 from mcpeanut.orchestration import Orchestrator
@@ -11,7 +11,9 @@ from mcpeanut.orchestration import Orchestrator
 from fakes import FakeMCP, FakeMessage, FakeProvider, text_result, tool_def
 
 
-def build_orchestrator(*, tools=("search",), config=None):
+def build_orchestrator(
+    *, tools=("search",), tool_defs=None, config=None, training_examples_path=None
+):
     """An Orchestrator with all three stage clients swapped for fakes.
 
     Orchestrator constructs its stage clients from --provider in
@@ -19,11 +21,18 @@ def build_orchestrator(*, tools=("search",), config=None):
     -> match -> execute -> synthesize pipeline; fakes are wired in
     afterwards and the internal Planner/ToolMatcher objects are
     repointed at them to match.
+
+    Pass `tool_defs` (a list of ToolDefinition) instead of `tools`
+    when a test needs a non-trivial input_schema; `tools` stays the
+    simple case for tests that only care about the tool's name.
     """
 
-    registry = ToolRegistry([tool_def(name) for name in tools])
+    tool_defs = tool_defs if tool_defs is not None else [tool_def(name) for name in tools]
+    names = [t.name for t in tool_defs]
+
+    registry = ToolRegistry(tool_defs)
     mcp = FakeMCP(
-        results={name: text_result(f"{name} ran") for name in tools}
+        results={name: text_result(f"{name} ran") for name in names}
     )
 
     orchestrator = Orchestrator(
@@ -31,6 +40,7 @@ def build_orchestrator(*, tools=("search",), config=None):
         mcp=mcp,
         tools=registry,
         config=config or OrchestrationConfig(),
+        training_examples_path=training_examples_path,
     )
 
     return orchestrator, mcp
@@ -153,6 +163,89 @@ def test_matcher_retries_on_an_invalid_tool_call():
     assert correction["role"] == "tool"
     assert correction["tool_call_id"] == "call_0_a"
     assert "invalid" in correction["content"]
+
+
+def test_invalid_tool_call_correction_restates_the_schema():
+    """The correction should remind the model of the tool's schema,
+    not just describe the violation — cheap insurance against a
+    model that's lost track of the schema partway through retries."""
+
+    search_def = ToolDefinition(
+        name="search",
+        description="Find things.",
+        input_schema={
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    )
+
+    orchestrator, mcp = build_orchestrator(tool_defs=[search_def])
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    missing_required = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    good_call = NeutralToolCall(
+        id="call_1_b", name="search", arguments={"query": "x"}
+    )
+
+    orchestrator.tool_matcher_client = FakeProvider(
+        [
+            FakeMessage(tool_calls=(missing_required,)),
+            FakeMessage(tool_calls=(good_call,)),
+        ]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    result = orchestrator.run("do the thing")
+
+    assert result.success
+
+    correction = orchestrator.tool_matcher_client.calls[1].messages[-1]
+    assert "query" in correction["content"]
+    assert json.dumps(search_def.input_schema) in correction["content"]
+
+
+def test_no_tool_call_correction_names_the_available_tools():
+    """The generic "call a tool" nudge should name the tools, not
+    make the model recall them from the native schema alone."""
+
+    orchestrator, mcp = build_orchestrator(tools=("search", "lookup"))
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    good_call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+
+    orchestrator.tool_matcher_client = FakeProvider(
+        [
+            FakeMessage(content="I don't think I need a tool for this."),
+            FakeMessage(tool_calls=(good_call,)),
+        ]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    result = orchestrator.run("do the thing")
+
+    assert result.success
+
+    nudge = orchestrator.tool_matcher_client.calls[1].messages[-1]
+    assert nudge["role"] == "user"
+    assert "search" in nudge["content"]
+    assert "lookup" in nudge["content"]
 
 
 def test_a_provider_failure_during_tool_matching_is_retried_not_fatal():
@@ -349,3 +442,124 @@ def test_run_resets_tool_failure_memory_between_calls():
     # short-circuited before ever reaching mcp.call_tool, and this
     # would be 1.
     assert len(mcp.calls) == 2
+
+
+def test_a_revised_plan_reusing_a_step_id_does_not_clobber_the_original():
+    """Planner-chosen step ids are short and not namespaced across
+    plan attempts, so a revised plan is free to reuse an id an
+    earlier, abandoned plan already used. The run's own audit trail
+    (OrchestrationResult.step_results) must not silently lose the
+    earlier attempt's result because of that, and synthesis must
+    resolve the *current* plan's step, not the old one."""
+
+    orchestrator, mcp = build_orchestrator(
+        tools=("fetch", "flaky"),
+        config=OrchestrationConfig(max_step_retries=0),
+    )
+
+    plan_one = json.dumps(
+        {
+            "steps": [
+                {"id": "1", "description": "old task", "depends_on": []},
+                {"id": "2", "description": "flaky task", "depends_on": ["1"]},
+            ]
+        }
+    )
+    # Reuses id "1" for an unrelated step.
+    plan_two = json.dumps(
+        {"steps": [{"id": "1", "description": "new task", "depends_on": []}]}
+    )
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=plan_one), FakeMessage(content=plan_two)]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    old_fetch = NeutralToolCall(id="call_old", name="fetch", arguments={})
+    flaky_call = NeutralToolCall(id="call_flaky", name="flaky", arguments={})
+    new_fetch = NeutralToolCall(id="call_new", name="fetch", arguments={})
+
+    orchestrator.tool_matcher_client = FakeProvider(
+        [
+            FakeMessage(tool_calls=(old_fetch,)),
+            FakeMessage(tool_calls=(flaky_call,)),
+            FakeMessage(tool_calls=(new_fetch,)),
+        ]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    mcp.results["flaky"] = MCPToolResult.error("flaky tool broke")
+
+    result = orchestrator.run(
+        "do old and flaky things, then recover",
+    )
+
+    assert result.success
+
+    # Both generation 0's successful "1" (old task) and generation
+    # 1's successful "1" (new task) must survive in the audit trail
+    # — the bug would have the second silently overwrite the first,
+    # leaving only 2 entries total instead of 3.
+    descriptions = sorted(r.step.description for r in result.step_results)
+    assert descriptions == ["flaky task", "new task", "old task"]
+
+    successful_new_task = [
+        r
+        for r in result.step_results
+        if r.step.description == "new task"
+    ]
+    assert len(successful_new_task) == 1
+    assert successful_new_task[0].success
+
+    # Synthesis must resolve the *current* plan's step "1" (new
+    # task), not the abandoned plan's step "1" (old task).
+    synthesis_prompt = orchestrator.synthesizer_client.calls[0].messages[-1][
+        "content"
+    ]
+    assert "new task" in synthesis_prompt
+    assert "old task" not in synthesis_prompt
+
+
+def test_training_examples_are_written_through_the_real_call_site(tmp_path):
+    """This flag was previously wired to a writer whose record()
+    signature didn't match how Orchestrator actually calls it, so
+    turning it on would have raised a TypeError on the first tool
+    match of any run."""
+
+    examples_path = tmp_path / "examples.jsonl"
+
+    orchestrator, mcp = build_orchestrator(training_examples_path=examples_path)
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    orchestrator.tool_matcher_client = FakeProvider(
+        [FakeMessage(tool_calls=(call,))]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    result = orchestrator.run("do the thing")
+
+    assert result.success
+
+    lines = examples_path.read_text().splitlines()
+    assert len(lines) == 1
+
+    example = json.loads(lines[0])
+    assert example["step"] == "do the thing"
+
+    assistant_turn = next(
+        m for m in example["messages"] if m["role"] == "assistant"
+    )
+    assert assistant_turn["tool_calls"][0]["function"]["name"] == "search"

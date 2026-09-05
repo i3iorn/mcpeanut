@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from ..agent.messages import tool_result_message, user_message
 from ..agent.providers import ModelSettings, create_provider
 from ..agent.tools import ToolCall, ToolExecutor, ToolRegistry
@@ -130,6 +132,16 @@ class Orchestrator:
             context = RunContext()
             plan: Plan | None = None
 
+            # Each replan produces a fresh Plan whose step ids are
+            # not namespaced against earlier attempts, so a revised
+            # plan can legally reuse an id an abandoned one already
+            # used. Tagging every record with the plan attempt it
+            # came from keeps `context` (which accumulates across
+            # every attempt, unlike the per-attempt plan_context
+            # below) from silently overwriting an earlier attempt's
+            # result under a reused id.
+            current_generation = 0
+
             output.verbosity(1, "Planning...")
 
             try:
@@ -171,7 +183,7 @@ class Orchestrator:
                 except CircuitBreakerTripped as exc:
 
                     for step_result in plan_context.all_results():
-                        context.record(step_result)
+                        context.record(step_result, generation=current_generation)
 
                     output.verbosity(
                         1,
@@ -269,18 +281,22 @@ class Orchestrator:
                             run_id=run_id,
                         )
 
+                    current_generation += 1
+
                     output.verbosity(1, f"Revised plan created: {len(plan.steps)} step(s).")
 
                     continue
 
                 for step_result in plan_context.all_results():
-                    context.record(step_result)
+                    context.record(step_result, generation=current_generation)
 
                 break
 
             output.verbosity(1, "Synthesizing final answer...")
 
-            answer = self._synthesize_answer(prompt, plan, context)
+            answer = self._synthesize_answer(
+                prompt, plan, context, generation=current_generation
+            )
 
             output.verbosity(1, "Run completed successfully.")
 
@@ -479,9 +495,14 @@ class Orchestrator:
                     )
                 )
 
+                # Naming the tools again costs nothing and removes
+                # any need for the model to recall them from the
+                # native tool schema alone, several turns into a
+                # retry loop.
                 messages.append(
                     user_message(
-                        "You must call one of the available tools. Try again."
+                        "You must call one of the available tools: "
+                        f"{', '.join(sorted(known_tool_names))}. Try again."
                     )
                 )
 
@@ -545,11 +566,29 @@ class Orchestrator:
                 # answering tool message, not a bare user message
                 # — otherwise the conversation is malformed for
                 # any provider that enforces that pairing.
+                #
+                # When the tool itself is known (the failure is in
+                # its arguments, not its name — an unknown-tool
+                # error already names every available tool via
+                # validate_tool_call's own message), restate its
+                # schema inline. The model saw it once via native
+                # tool-calling before the first attempt; repeating
+                # it in-context is cheap insurance against losing
+                # track of it partway through a retry loop.
+                schema_note = ""
+
+                if tool_def is not None:
+                    schema_note = (
+                        f" {proposal.name}'s expected schema: "
+                        f"{json.dumps(tool_def.input_schema, ensure_ascii=False)}."
+                    )
+
                 messages.append(
                     tool_result_message(
                         "That tool call was invalid: "
                         f"{'; '.join(validation_errors)}. "
-                        "Call an appropriate tool again, correcting these issues.",
+                        "Call an appropriate tool again, correcting these "
+                        f"issues.{schema_note}",
                         tool_call_id=raw_call.id,
                         name=raw_call.name,
                     )
@@ -689,14 +728,22 @@ class Orchestrator:
         prompt: str,
         plan: Plan,
         context: RunContext,
+        *,
+        generation: int,
     ) -> str:
-        """Compose a final natural-language answer from step results."""
+        """Compose a final natural-language answer from step results.
+
+        `generation` selects the plan attempt `plan` belongs to —
+        needed because `context` accumulates every attempt, and a
+        revised plan can reuse an id an earlier, abandoned attempt
+        already used (see RunContext).
+        """
 
         step_summaries = []
 
         for step in plan.steps:
 
-            result = context.result_for(step.step_id)
+            result = context.result_for(step.step_id, generation=generation)
 
             if result is None:
                 continue

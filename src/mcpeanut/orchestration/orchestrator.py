@@ -132,6 +132,16 @@ class Orchestrator:
             context = RunContext()
             plan: Plan | None = None
 
+            # Each replan produces a fresh Plan whose step ids are
+            # not namespaced against earlier attempts, so a revised
+            # plan can legally reuse an id an abandoned one already
+            # used. Tagging every record with the plan attempt it
+            # came from keeps `context` (which accumulates across
+            # every attempt, unlike the per-attempt plan_context
+            # below) from silently overwriting an earlier attempt's
+            # result under a reused id.
+            current_generation = 0
+
             output.verbosity(1, "Planning...")
 
             try:
@@ -173,7 +183,7 @@ class Orchestrator:
                 except CircuitBreakerTripped as exc:
 
                     for step_result in plan_context.all_results():
-                        context.record(step_result)
+                        context.record(step_result, generation=current_generation)
 
                     output.verbosity(
                         1,
@@ -271,18 +281,22 @@ class Orchestrator:
                             run_id=run_id,
                         )
 
+                    current_generation += 1
+
                     output.verbosity(1, f"Revised plan created: {len(plan.steps)} step(s).")
 
                     continue
 
                 for step_result in plan_context.all_results():
-                    context.record(step_result)
+                    context.record(step_result, generation=current_generation)
 
                 break
 
             output.verbosity(1, "Synthesizing final answer...")
 
-            answer = self._synthesize_answer(prompt, plan, context)
+            answer = self._synthesize_answer(
+                prompt, plan, context, generation=current_generation
+            )
 
             output.verbosity(1, "Run completed successfully.")
 
@@ -714,14 +728,22 @@ class Orchestrator:
         prompt: str,
         plan: Plan,
         context: RunContext,
+        *,
+        generation: int,
     ) -> str:
-        """Compose a final natural-language answer from step results."""
+        """Compose a final natural-language answer from step results.
+
+        `generation` selects the plan attempt `plan` belongs to —
+        needed because `context` accumulates every attempt, and a
+        revised plan can reuse an id an earlier, abandoned attempt
+        already used (see RunContext).
+        """
 
         step_summaries = []
 
         for step in plan.steps:
 
-            result = context.result_for(step.step_id)
+            result = context.result_for(step.step_id, generation=generation)
 
             if result is None:
                 continue

@@ -13,19 +13,40 @@ from .models import PlanStep, StepResult
 
 
 class RunContext:
-    """Tracks completed step results for one orchestration run."""
+    """Tracks completed step results for one orchestration run.
+
+    Results are keyed by (generation, step_id) rather than bare
+    step_id. A single plan attempt only ever reads and writes at
+    the default generation (0) — the ids within one plan are
+    already unique, so a caller scoped to one attempt (Orchestrator
+    passes a fresh RunContext per attempt for exactly this reason)
+    never needs anything else.
+
+    The generation only matters to the *accumulating* RunContext
+    that survives across replans: a revised plan is free to reuse
+    an id an earlier, abandoned plan already used (planner-chosen
+    ids are short and not namespaced), and without this, recording
+    the new plan's result would silently overwrite the old one —
+    corrupting OrchestrationResult.step_results, the run's own
+    audit trail, for anyone inspecting it afterward.
+    """
 
     def __init__(self) -> None:
-        self._results: dict[str, StepResult] = {}
+        self._results: dict[tuple[int, str], StepResult] = {}
 
-    def record(self, result: StepResult) -> None:
-        self._results[result.step.step_id] = result
+    def record(self, result: StepResult, *, generation: int = 0) -> None:
+        self._results[(generation, result.step.step_id)] = result
 
-    def is_complete(self, step_id: str) -> bool:
-        return step_id in self._results
+    def is_complete(self, step_id: str, *, generation: int = 0) -> bool:
+        return (generation, step_id) in self._results
 
-    def result_for(self, step_id: str) -> StepResult | None:
-        return self._results.get(step_id)
+    def result_for(
+        self,
+        step_id: str,
+        *,
+        generation: int = 0,
+    ) -> StepResult | None:
+        return self._results.get((generation, step_id))
 
     def all_results(self) -> tuple[StepResult, ...]:
         return tuple(self._results.values())
@@ -35,6 +56,7 @@ class RunContext:
         step: PlanStep,
         *,
         max_chars: int,
+        generation: int = 0,
     ) -> str:
         """
         Build the "previous step output" text injected into a
@@ -52,7 +74,7 @@ class RunContext:
 
         for dep_id in step.depends_on:
 
-            dep_result = self._results.get(dep_id)
+            dep_result = self._results.get((generation, dep_id))
 
             if dep_result is None:
                 # Should not happen if the caller only runs

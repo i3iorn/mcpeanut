@@ -439,3 +439,83 @@ def test_run_resets_tool_failure_memory_between_calls():
     # short-circuited before ever reaching mcp.call_tool, and this
     # would be 1.
     assert len(mcp.calls) == 2
+
+
+def test_a_revised_plan_reusing_a_step_id_does_not_clobber_the_original():
+    """Planner-chosen step ids are short and not namespaced across
+    plan attempts, so a revised plan is free to reuse an id an
+    earlier, abandoned plan already used. The run's own audit trail
+    (OrchestrationResult.step_results) must not silently lose the
+    earlier attempt's result because of that, and synthesis must
+    resolve the *current* plan's step, not the old one."""
+
+    orchestrator, mcp = build_orchestrator(
+        tools=("fetch", "flaky"),
+        config=OrchestrationConfig(max_step_retries=0),
+    )
+
+    plan_one = json.dumps(
+        {
+            "steps": [
+                {"id": "1", "description": "old task", "depends_on": []},
+                {"id": "2", "description": "flaky task", "depends_on": ["1"]},
+            ]
+        }
+    )
+    # Reuses id "1" for an unrelated step.
+    plan_two = json.dumps(
+        {"steps": [{"id": "1", "description": "new task", "depends_on": []}]}
+    )
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=plan_one), FakeMessage(content=plan_two)]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    old_fetch = NeutralToolCall(id="call_old", name="fetch", arguments={})
+    flaky_call = NeutralToolCall(id="call_flaky", name="flaky", arguments={})
+    new_fetch = NeutralToolCall(id="call_new", name="fetch", arguments={})
+
+    orchestrator.tool_matcher_client = FakeProvider(
+        [
+            FakeMessage(tool_calls=(old_fetch,)),
+            FakeMessage(tool_calls=(flaky_call,)),
+            FakeMessage(tool_calls=(new_fetch,)),
+        ]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    mcp.results["flaky"] = MCPToolResult.error("flaky tool broke")
+
+    result = orchestrator.run(
+        "do old and flaky things, then recover",
+    )
+
+    assert result.success
+
+    # Both generation 0's successful "1" (old task) and generation
+    # 1's successful "1" (new task) must survive in the audit trail
+    # — the bug would have the second silently overwrite the first,
+    # leaving only 2 entries total instead of 3.
+    descriptions = sorted(r.step.description for r in result.step_results)
+    assert descriptions == ["flaky task", "new task", "old task"]
+
+    successful_new_task = [
+        r
+        for r in result.step_results
+        if r.step.description == "new task"
+    ]
+    assert len(successful_new_task) == 1
+    assert successful_new_task[0].success
+
+    # Synthesis must resolve the *current* plan's step "1" (new
+    # task), not the abandoned plan's step "1" (old task).
+    synthesis_prompt = orchestrator.synthesizer_client.calls[0].messages[-1][
+        "content"
+    ]
+    assert "new task" in synthesis_prompt
+    assert "old task" not in synthesis_prompt

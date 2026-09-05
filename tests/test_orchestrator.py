@@ -11,7 +11,9 @@ from mcpeanut.orchestration import Orchestrator
 from fakes import FakeMCP, FakeMessage, FakeProvider, text_result, tool_def
 
 
-def build_orchestrator(*, tools=("search",), tool_defs=None, config=None):
+def build_orchestrator(
+    *, tools=("search",), tool_defs=None, config=None, training_examples_path=None
+):
     """An Orchestrator with all three stage clients swapped for fakes.
 
     Orchestrator constructs its stage clients from --provider in
@@ -38,6 +40,7 @@ def build_orchestrator(*, tools=("search",), tool_defs=None, config=None):
         mcp=mcp,
         tools=registry,
         config=config or OrchestrationConfig(),
+        training_examples_path=training_examples_path,
     )
 
     return orchestrator, mcp
@@ -519,3 +522,44 @@ def test_a_revised_plan_reusing_a_step_id_does_not_clobber_the_original():
     ]
     assert "new task" in synthesis_prompt
     assert "old task" not in synthesis_prompt
+
+
+def test_training_examples_are_written_through_the_real_call_site(tmp_path):
+    """This flag was previously wired to a writer whose record()
+    signature didn't match how Orchestrator actually calls it, so
+    turning it on would have raised a TypeError on the first tool
+    match of any run."""
+
+    examples_path = tmp_path / "examples.jsonl"
+
+    orchestrator, mcp = build_orchestrator(training_examples_path=examples_path)
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    orchestrator.tool_matcher_client = FakeProvider(
+        [FakeMessage(tool_calls=(call,))]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    result = orchestrator.run("do the thing")
+
+    assert result.success
+
+    lines = examples_path.read_text().splitlines()
+    assert len(lines) == 1
+
+    example = json.loads(lines[0])
+    assert example["step"] == "do the thing"
+
+    assistant_turn = next(
+        m for m in example["messages"] if m["role"] == "assistant"
+    )
+    assert assistant_turn["tool_calls"][0]["function"]["name"] == "search"

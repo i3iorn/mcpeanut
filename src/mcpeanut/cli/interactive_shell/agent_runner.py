@@ -1,9 +1,6 @@
-from pydoc import resolve
-
-from mcpeanut.agent import ToolRegistry
-from mcpeanut.agent import Agent
-from mcpeanut.agent.protocols import ProviderClient, ProviderConfig
+from mcpeanut.agent import Agent, ToolRegistry
 from mcpeanut.agent.config import AgentConfig
+from mcpeanut.agent.providers import ModelSettings, create_provider
 from mcpeanut.mcp_client import MCPToolCaller
 from mcpeanut.orchestration import Orchestrator
 
@@ -18,6 +15,7 @@ class AgentRunner:
         context_length: int,
         max_output_tokens: int,
         orchestrator: Orchestrator | None,
+        provider: str,
     ):
         self.model = model
         self.mcp = mcp
@@ -26,26 +24,22 @@ class AgentRunner:
         self.context_length = context_length
         self.max_output_tokens = max_output_tokens
         self.orchestrator = orchestrator
+        self.provider = provider
 
-        _provider_client, _provider_config, *other = resolve_provider_classes()
-
-        model_provider = _provider_client(
-            _provider_config(
+        model_provider = create_provider(
+            provider,
+            ModelSettings(
                 model=model,
                 context_length=context_length,
-                max_output_tokens=max_output_tokens
-            )
-        )
-
-        config = AgentConfig(
-            max_iterations=max_iterations,
+                max_output_tokens=max_output_tokens,
+            ),
         )
 
         self.agent = Agent(
             provider=model_provider,
             tools=tools,
             mcp=mcp,
-            config=config,
+            config=AgentConfig(max_iterations=max_iterations),
         )
 
     def run(self, prompt: str) -> str:

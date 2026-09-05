@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..agent.tools import ToolCall
 from ..mcp_client import MCPToolResult
 from ..utils import CanBeLogged
 
@@ -204,6 +203,25 @@ class Plan:
 
 
 # ============================================================
+# Tool matching
+# ============================================================
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCallProposal:
+    """A tool name + arguments proposed by the tool-matcher model.
+
+    Deliberately distinct from agent.tools.ToolCall: a proposal
+    is what the matcher suggested and has not yet been validated
+    against the tool's schema, whereas a ToolCall is something
+    the executor is willing to run.
+    """
+
+    name: str
+    arguments: dict[str, Any]
+
+
+# ============================================================
 # Step / run results
 # ============================================================
 
@@ -213,7 +231,7 @@ class StepAttempt:
     """One attempt (of possibly several) at completing a step."""
 
     attempt_number: int
-    proposal: ToolCall | None
+    proposal: ToolCallProposal | None
     validation_errors: tuple[str, ...]
     result: MCPToolResult | None
     error: str | None

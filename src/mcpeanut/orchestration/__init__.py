@@ -8,7 +8,7 @@ from .models import (
     PlanStep,
     StepAttempt,
     StepResult,
-    ToolCall,
+    ToolCallProposal,
     ToolMatchError,
 )
 from .orchestrator import Orchestrator
@@ -24,6 +24,6 @@ __all__ = [
     "PlanStep",
     "StepAttempt",
     "StepResult",
-    "ToolCall",
+    "ToolCallProposal",
     "ToolMatchError",
 ]

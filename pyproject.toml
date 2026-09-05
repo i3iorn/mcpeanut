@@ -11,6 +11,12 @@ dependencies = [
     "docstring-parser>=0.16",
     "ollama>=0.4",
     "PyYAML>=6.0",
+    "wcwidth>=0.2",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
 ]
 
 [project.scripts]
@@ -27,3 +33,7 @@ where = ["src"]
 # names that aren't valid Python package identifiers — both are
 # launched as scripts, not imported, so neither is discovered
 # here. Only mcpeanut (and its subpackages) is installed.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "tests"]

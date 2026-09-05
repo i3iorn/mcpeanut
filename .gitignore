@@ -241,3 +241,6 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
+# mcpeanut runtime output (see config/mcpeanut.yaml: logging.log_file)
+logs/
+

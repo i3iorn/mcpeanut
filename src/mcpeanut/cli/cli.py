@@ -6,8 +6,9 @@ from .config_command import run_config_command
 from .interactive_shell import interactive_shell
 from .parser import build_parser
 from mcpeanut.agent import run_agent
+from ..agent.providers import available_providers
 from ..agent.tools import ToolRegistry
-from ..config import CLI_COLUMNS, MIN_COLUMNS, VERBOSITY
+from ..config import CLI_COLUMNS, MIN_COLUMNS
 from ..feedback.file_sink import FileFeedbackSink
 from mcpeanut.logging import get_logger
 from ..logging.configure import configure_app_logging
@@ -43,6 +44,15 @@ def main() -> int:
     if args.columns < MIN_COLUMNS:
         parser.error(
             f"--columns must be at least {MIN_COLUMNS}."
+        )
+
+    # Checked here rather than with argparse `choices`, which
+    # would force the provider registry to be built while the
+    # parser is being constructed.
+    if args.provider.strip().lower() not in available_providers():
+        parser.error(
+            f"Unknown --provider {args.provider!r}. Available: "
+            + ", ".join(available_providers())
         )
 
     logging_config = _build_logging_config(args)
@@ -97,11 +107,12 @@ def main() -> int:
 
         if args.tools_json:
 
-            # The exact same shape sent to the model (Ollama's
-            # tool-calling format), so this reflects reality
-            # rather than a separate hand-maintained view.
+            # The neutral view of what MCP advertised, not any one
+            # provider's tool schema: this is an introspection flag
+            # and should not depend on which provider is selected,
+            # or on that provider's SDK being installed.
             payload = json.dumps(
-                tools.to_ollama(),
+                tools.to_dicts(),
                 indent=2,
             )
 
@@ -121,8 +132,9 @@ def main() -> int:
                     )
                     return 1
 
-                output.v1(
-                    f"Wrote tool definitions to {args.tools_json}"
+                output.verbosity(
+                    1,
+                    f"Wrote tool definitions to {args.tools_json}",
                 )
 
             return 0
@@ -131,13 +143,14 @@ def main() -> int:
 
         if args.orchestrate:
 
-            output.v1("Orchestration pipeline enabled.")
+            output.verbosity(1, "Orchestration pipeline enabled.")
 
             orchestrator = Orchestrator(
                 default_model=args.model,
                 mcp=mcp,
                 tools=tools,
                 config=_build_orchestration_config(args, logging_config),
+                provider=args.provider,
             )
 
         # ----------------------------------------------------
@@ -157,6 +170,7 @@ def main() -> int:
                     max_iterations=args.max_iterations,
                     context_length=args.context_length,
                     max_output_tokens=args.max_output_tokens,
+                    provider=args.provider,
                 )
 
             output.response(
@@ -180,6 +194,7 @@ def main() -> int:
             max_output_tokens=args.max_output_tokens,
             columns=args.columns,
             show_banner=not args.no_banner and not args.silent,
+            provider=args.provider,
             orchestrator=orchestrator,
             feedback_sink=sink
         )

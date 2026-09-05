@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from ..agent.messages import user_message
+from ..agent.providers import ModelSettings, create_provider
 from ..agent.tools import ToolCall, ToolExecutor, ToolRegistry
 from ..logging import get_logger, get_run_id, run_context
 from ..mcp_client.tool_caller import MCPToolCaller
-from ..config import OrchestrationConfig
+from ..config import DEFAULT_PROVIDER, OrchestrationConfig
 from .context import RunContext
 from .models import (
     CircuitBreakerTripped,
@@ -13,7 +15,7 @@ from .models import (
     PlanStep,
     StepAttempt,
     StepResult,
-    ToolCall,
+    ToolCallProposal,
 )
 from .planner import Planner
 from .tool_matcher import ToolMatcher
@@ -23,6 +25,12 @@ from .example_writer import ToolMatcherTrainingWriter
 from ..presentation import output
 
 _logger = get_logger("orchestrator")
+
+_SYNTHESIZER_SYSTEM_PROMPT = (
+    "You write the final answer to the user based only on the "
+    "completed step results below. Be concise and do not invent "
+    "information that isn't in the step results."
+)
 
 class Orchestrator:
     """
@@ -39,12 +47,14 @@ class Orchestrator:
         mcp: MCPToolCaller,
         tools: ToolRegistry,
         config: OrchestrationConfig,
+        provider: str = DEFAULT_PROVIDER,
         context_length: int | None = None,
         training_examples_path: str | None = None,
     ) -> None:
 
         self.tools = tools
         self.config = config
+        self.provider = provider
 
         self.training_example_writer = (
             ToolMatcherTrainingWriter(training_examples_path)
@@ -52,34 +62,39 @@ class Orchestrator:
             else None
         )
 
-        self.planner_client = _provider_client(
-            _provider_config(
+        # All three stages run on the same provider; only the
+        # model and token budgets differ per role.
+        self.planner_client = create_provider(
+            provider,
+            ModelSettings(
                 model=config.resolved_planner_model(default_model),
                 context_length=(
                     context_length or config.planner_context_length
                 ),
                 max_output_tokens=config.planner_max_output_tokens,
-            )
+            ),
         )
 
-        self.tool_matcher_client = _provider_client(
-            _provider_config(
+        self.tool_matcher_client = create_provider(
+            provider,
+            ModelSettings(
                 model=config.resolved_tool_matcher_model(default_model),
                 context_length=(
                     context_length or config.tool_matcher_context_length
                 ),
                 max_output_tokens=config.tool_matcher_max_output_tokens,
-            )
+            ),
         )
 
-        self.synthesizer_client = _provider_client(
-            _provider_config(
+        self.synthesizer_client = create_provider(
+            provider,
+            ModelSettings(
                 model=config.resolved_synthesizer_model(default_model),
                 context_length=(
                     context_length or config.synthesizer_context_length
                 ),
                 max_output_tokens=config.synthesizer_max_output_tokens,
-            )
+            ),
         )
 
         self.planner = Planner(
@@ -376,7 +391,7 @@ class Orchestrator:
                 f"Step '{step.step_id}' attempt {attempt_number}: asking tool matcher..."
             )
 
-            available_tools = self.tools.to_ollama()
+            available_tools = tuple(self.tools)
 
             raw_call = self.tool_matcher.propose(
                 step,
@@ -420,12 +435,9 @@ class Orchestrator:
                 )
 
                 messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "You must call one of the available tools. Try again."
-                        ),
-                    }
+                    user_message(
+                        "You must call one of the available tools. Try again."
+                    )
                 )
 
                 continue
@@ -433,7 +445,10 @@ class Orchestrator:
             # ------------------------------------------------------------
             # Proposed tool call
             # ------------------------------------------------------------
-            proposal = ToolCall(raw_call)
+            proposal = ToolCallProposal(
+                name=raw_call.name,
+                arguments=raw_call.arguments,
+            )
 
             output.verbosity(
                 1,
@@ -481,14 +496,11 @@ class Orchestrator:
                 )
 
                 messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "That tool call was invalid: "
-                            f"{'; '.join(validation_errors)}. "
-                            "Call an appropriate tool again, correcting these issues."
-                        ),
-                    }
+                    user_message(
+                        "That tool call was invalid: "
+                        f"{'; '.join(validation_errors)}. "
+                        "Call an appropriate tool again, correcting these issues."
+                    )
                 )
 
                 continue
@@ -542,13 +554,10 @@ class Orchestrator:
                 )
 
                 messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "That tool call executed but failed: "
-                            f"{result.error_message}. Try a different approach."
-                        ),
-                    }
+                    user_message(
+                        "That tool call executed but failed: "
+                        f"{result.error_message}. Try a different approach."
+                    )
                 )
 
                 continue
@@ -643,34 +652,23 @@ class Orchestrator:
             )
 
         messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You write the final answer to the user based "
-                    "only on the completed step results below. Be "
-                    "concise and do not invent information that "
-                    "isn't in the step results."
-                ),
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"User request: {prompt}\n\n"
-                    "Completed steps:\n" + "\n".join(step_summaries)
-                ),
-            },
+            user_message(
+                f"User request: {prompt}\n\n"
+                "Completed steps:\n" + "\n".join(step_summaries)
+            ),
         ]
 
         output.verbosity(2,
             f"Synthesizing from {len(step_summaries)} step result(s)."
         )
         output.verbosity(3,
-            f"Synthesis prompt: {messages[1]['content']}"
+            f"Synthesis prompt: {messages[-1]['content']}"
         )
 
         response = self.synthesizer_client.chat(
             messages=messages,
-            tools=[],
+            tools=(),
+            system=_SYNTHESIZER_SYSTEM_PROMPT,
         )
 
         output.verbosity(3,

@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+import pytest
+
+from mcpeanut.agent.conversation import Conversation, ConversationLimits
+from mcpeanut.agent.messages import NeutralToolCall
+
+
+def test_system_prompt_is_never_a_message():
+    """The system prompt lives out of band; see Conversation's
+    docstring for why (providers disagree about where it goes)."""
+
+    conversation = Conversation("be helpful")
+    conversation.add_user("hi")
+
+    assert conversation.system_prompt == "be helpful"
+    assert all(m["role"] != "system" for m in conversation.messages)
+
+
+def test_context_extends_the_system_prompt_at_any_point():
+    """add_context() must work mid-run, not only before the first
+    turn — that was the whole reason it moved out of add()."""
+
+    conversation = Conversation("be helpful")
+    conversation.add_user("hi")
+    conversation.add_context({"user_id": 42})
+
+    assert "be helpful" in conversation.system_prompt
+    assert "user_id: 42" in conversation.system_prompt
+
+
+def test_a_tool_message_cannot_be_first():
+
+    conversation = Conversation()
+
+    with pytest.raises(ValueError, match="cannot be the first"):
+        conversation.add_tool_result("result", tool_call_id="call_0")
+
+
+def test_empty_user_prompt_is_rejected():
+
+    conversation = Conversation()
+
+    with pytest.raises(ValueError):
+        conversation.add_user("   ")
+
+
+def test_assistant_message_needs_content_or_tool_calls():
+
+    conversation = Conversation()
+    conversation.add_user("hi")
+
+    with pytest.raises(ValueError, match="content, tool calls, or both"):
+        conversation.add_assistant()
+
+
+def test_assistant_message_may_be_textless_with_tool_calls():
+    """The normal shape of a tool-calling turn: no prose at all."""
+
+    conversation = Conversation()
+    conversation.add_user("hi")
+
+    call = NeutralToolCall(id="call_0", name="search", arguments={})
+    conversation.add_assistant("", (call,))
+
+    assistant = conversation.messages[-1]
+
+    assert assistant["content"] == ""
+    assert assistant["tool_calls"] == (call,)
+
+
+def test_tool_result_requires_a_call_id():
+
+    conversation = Conversation()
+    conversation.add_user("hi")
+    conversation.add_assistant("", (NeutralToolCall(id="c", name="x", arguments={}),))
+
+    with pytest.raises(ValueError, match="tool_call_id"):
+        conversation.add_tool_result("done", tool_call_id="   ")
+
+
+def test_tool_calls_round_trip_through_add_message():
+    """add_message() must not silently drop tool_calls — that was
+    the original defect: history erased what the model asked for."""
+
+    conversation = Conversation()
+    conversation.add_user("hi")
+
+    calls = (
+        NeutralToolCall(id="call_0", name="search", arguments={"q": "a"}),
+        NeutralToolCall(id="call_1", name="lookup", arguments={"q": "b"}),
+    )
+
+    conversation.add_message(
+        {"role": "assistant", "content": "", "tool_calls": calls}
+    )
+
+    stored = conversation.messages[-1]["tool_calls"]
+
+    assert stored == calls
+
+
+def test_truncation_keeps_the_newest_messages():
+
+    conversation = Conversation(limits=ConversationLimits(max_messages=3))
+    conversation.add_user("first")
+
+    for i in range(5):
+        conversation.add_assistant(f"reply {i}")
+        conversation.add_user(f"follow-up {i}")
+
+    assert len(conversation.messages) == 3
+    assert conversation.messages[-1]["content"] == "follow-up 4"
+
+
+def test_only_assistant_messages_may_carry_tool_calls():
+
+    conversation = Conversation()
+    conversation.add_user("hi")
+
+    call = NeutralToolCall(id="c", name="x", arguments={})
+
+    with pytest.raises(ValueError, match="only assistant messages"):
+        conversation.add_message(
+            {"role": "user", "content": "hi", "tool_calls": (call,)}
+        )
+
+
+def test_system_role_message_is_rejected():
+    """System content must go through system_prompt/add_context,
+    never through add_message — that split is the whole point."""
+
+    conversation = Conversation()
+
+    with pytest.raises(ValueError, match="out of band"):
+        conversation.add_message({"role": "system", "content": "nope"})

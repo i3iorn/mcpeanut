@@ -33,16 +33,19 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--provider",
         default=DEFAULT_PROVIDER,
+        metavar="NAME",
         help=(
-            f"Provider such as Ollama"
-        )
+            "Model backend to run every model call through "
+            f"(default: {DEFAULT_PROVIDER}). Pass an unknown "
+            "name to see the ones available."
+        ),
     )
 
     parser.add_argument(
         "--model",
         default=DEFAULT_MODEL,
         help=(
-            f"Ollama model "
+            f"Model name, as the selected --provider spells it "
             f"(default: {DEFAULT_MODEL})"
         ),
     )
@@ -97,10 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Register an additional remote MCP server reached "
             "over HTTP, e.g. --remote search=https://example.com/mcp. "
-            "Can be specified multiple times, and combined with "
-            "either --server or --servers-file. On its own, one or "
-            "more --remote flags are enough to run mcpeanut with no "
-            "local server at all."
+            "For a server reached over raw TCP instead, use "
+            "--servers-file with a 'tcp' entry. Can be specified "
+            "multiple times, and combined with either --server or "
+            "--servers-file. On its own, one or more --remote flags "
+            "are enough to run mcpeanut with no local server at all."
         ),
     )
 

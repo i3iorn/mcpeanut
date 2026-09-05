@@ -5,8 +5,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Union
 
-from urlps import parse_url_local
-
 from . import _loader
 
 # ============================================================
@@ -135,8 +133,7 @@ class RemoteServerConfig:
     """A remote MCP server, reached over HTTP."""
 
     name: str
-    host: str
-    port: int
+    url: str
     headers: dict[str, str] = field(default_factory=dict)
     timeout: float = 30.0
 
@@ -147,7 +144,7 @@ class RemoteServerConfig:
                 "Remote server config requires a non-empty name."
             )
 
-        if not self.host.strip():
+        if not self.url.strip():
             raise ValueError(
                 f"Remote server '{self.name}' requires a url."
             )
@@ -159,7 +156,51 @@ class RemoteServerConfig:
             )
 
 
-ServerConfig = Union[StdioServerConfig, RemoteServerConfig]
+@dataclass(frozen=True, slots=True)
+class TcpServerConfig:
+    """
+    A remote MCP server, reached over a raw line-delimited JSON-RPC
+    TCP socket rather than HTTP.
+
+    This is deliberately opt-in (`type: "tcp"`, never the default
+    for `type: "remote"`): it is not one of MCP's own transports
+    (stdio and Streamable HTTP), has no framing beyond one JSON
+    object per line, and offers no place for auth headers the way
+    `RemoteServerConfig` does. Use it only for a server you know
+    speaks this exact framing.
+    """
+
+    name: str
+    host: str
+    port: int
+    timeout: float = 30.0
+
+    def __post_init__(self) -> None:
+
+        if not self.name.strip():
+            raise ValueError(
+                "TCP server config requires a non-empty name."
+            )
+
+        if not self.host.strip():
+            raise ValueError(
+                f"TCP server '{self.name}' requires a host."
+            )
+
+        if not (0 < self.port < 65536):
+            raise ValueError(
+                f"TCP server '{self.name}' port must be between "
+                "1 and 65535."
+            )
+
+        if self.timeout <= 0:
+            raise ValueError(
+                f"TCP server '{self.name}' timeout must be "
+                "greater than zero."
+            )
+
+
+ServerConfig = Union[StdioServerConfig, RemoteServerConfig, TcpServerConfig]
 
 
 def load_server_configs(path: str | Path) -> list[ServerConfig]:
@@ -182,9 +223,22 @@ def load_server_configs(path: str | Path) -> list[ServerConfig]:
               "url": "https://example.com/mcp",
               "headers": {"Authorization": "Bearer ..."},
               "timeout": 30
+            },
+            {
+              "type": "tcp",
+              "name": "internal",
+              "host": "localhost",
+              "port": 9000,
+              "timeout": 30
             }
           ]
         }
+
+    "type" defaults to "stdio" when omitted. "tcp" is a
+    deliberately narrow escape hatch (see TcpServerConfig) for a
+    server that speaks raw line-delimited JSON-RPC over a plain
+    socket rather than one of MCP's own transports; prefer
+    "remote" unless you specifically need it.
     """
 
     file_path = Path(path)
@@ -261,19 +315,26 @@ def _server_config_from_dict(
                 "has invalid 'headers' (expected an object)."
             )
 
-        url = parse_url_local(entry.get("url", ""))
         return RemoteServerConfig(
             name=str(entry.get("name", "")),
-            host=url.host,
-            port=url.port,
+            url=str(entry.get("url", "")),
             headers={str(k): str(v) for k, v in headers.items()},
+            timeout=float(entry.get("timeout", 30.0)),
+        )
+
+    if server_type == "tcp":
+
+        return TcpServerConfig(
+            name=str(entry.get("name", "")),
+            host=str(entry.get("host", "")),
+            port=int(entry.get("port", 0)),
             timeout=float(entry.get("timeout", 30.0)),
         )
 
     raise ValueError(
         f"Unknown server type '{server_type}' for server "
         f"'{entry.get('name')}' in '{source}'. "
-        "Expected 'stdio' or 'remote'."
+        "Expected 'stdio', 'remote', or 'tcp'."
     )
 
 
@@ -476,23 +537,31 @@ class OrchestrationConfig:
         return self.synthesizer_model or default_model
 
 
-def resolve_provider_classes() -> tuple[type,...]:
-    provider_module =
+# Provider construction deliberately does NOT live here. Every
+# provider adapter imports this module (e.g. OllamaConfig reads
+# DEFAULT_REQUEST_TIMEOUT), so a factory here that imports the
+# adapters would be a circular import. It lives in
+# mcpeanut.agent.providers instead; this module owns only the
+# `llm.provider` string, as DEFAULT_PROVIDER above.
 
 
 __all__ = [
+    "DEFAULT_PROVIDER",
     "DEFAULT_MODEL",
     "DEFAULT_CONTEXT_LENGTH",
     "DEFAULT_MAX_OUTPUT_TOKENS",
     "DEFAULT_REQUEST_TIMEOUT",
     "CLI_COLUMNS",
     "MIN_COLUMNS",
+    "VERBOSITY",
+    "SHOW_SPINNER",
     "DEFAULT_MAX_ITERATIONS",
     "SYSTEM_PROMPT",
     "MCP_TOOL_CALL_TIMEOUT",
     "MAX_TOOL_RESULT_CHARS",
     "StdioServerConfig",
     "RemoteServerConfig",
+    "TcpServerConfig",
     "ServerConfig",
     "load_server_configs",
     "LoggingConfig",

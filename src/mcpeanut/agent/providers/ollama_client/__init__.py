@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+from .client import OllamaClient
+from .config import OllamaConfig
+from .message import OllamaMessage
+from .tools import to_ollama_tools
+
 __all__ = [
     "OllamaClient",
+    "OllamaConfig",
     "OllamaMessage",
-    "OllamaToolCall"
+    "to_ollama_tools",
 ]
-
-from .config import OllamaConfig
-from .client import OllamaClient
-from .tool_call import OllamaToolCall
-from .message import OllamaMessage

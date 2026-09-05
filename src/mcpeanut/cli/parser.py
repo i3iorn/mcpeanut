@@ -15,7 +15,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcpeanut",
         description=(
-            "Tiny Ollama + MCP agent. "
+            "Tiny MCP agent with a pluggable model provider. "
             "Run `mcpeanut config --help` to manage persistent "
             "user settings (e.g. a default --servers-file)."
         ),
@@ -283,7 +283,7 @@ def _add_orchestration_arguments(
 ) -> None:
     """
     Flags for the multi-model orchestration pipeline (planner +
-    tool-matcher + harness), per docs/tool-orchestration-implementation-plan.md.
+    tool-matcher + harness).
 
     Disabled by default: the simple single-model agent loop
     remains mcpeanut's default behavior. Pass --orchestrate to

@@ -1,8 +1,0 @@
-Metadata-Version: 2.4
-Name: mcp-playground
-Version: 0.1.0
-Summary: An MCP filesystem server (mcp_playground) and a tiny Ollama + MCP CLI agent (mcpeanut).
-Requires-Python: >=3.10
-Requires-Dist: docstring-parser>=0.16
-Requires-Dist: ollama>=0.4
-Requires-Dist: PyYAML>=6.0

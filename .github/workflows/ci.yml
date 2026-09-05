@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    name: tests (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # pyproject declares requires-python = ">=3.10", so every
+        # version in that range gets exercised rather than assumed.
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install
+        run: pip install -e ".[dev]"
+
+      - name: Run tests
+        run: python -m pytest -q
+
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ruff
+        run: pip install ruff
+
+      # Scoped to the checks the tree already passes cleanly, so a
+      # red lint job always means a real regression rather than
+      # pre-existing debt. Widen the rule set deliberately.
+      - name: Lint
+        run: ruff check --select F src tests
+
+  install-smoke-test:
+    name: install smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Guards the packaging bug this repo shipped for a while: the
+      # config mcpeanut reads at import time was not installed with
+      # the package, so `pip install` produced an artifact that died
+      # on every invocation including --help. Only a real install,
+      # run from outside the checkout, catches that — the test suite
+      # runs from a source tree and cannot see it.
+      - name: Build and install into a clean environment
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install .
+
+      - name: Console script runs outside the source tree
+        run: |
+          cd /tmp
+          /tmp/smoke/bin/mcpeanut --help

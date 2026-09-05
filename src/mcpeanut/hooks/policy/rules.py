@@ -1,8 +1,8 @@
-import time
-
 class ListenerPolicy:
     def allow(self, listener, ctx, now):
-        if listener.ttl <= 0:
+        # ttl None means "no invocation limit"; `lifetime` is what
+        # retires a listener. A finite ttl is opt-in.
+        if listener.ttl is not None and listener.ttl <= 0:
             return False
         if listener.error_count >= listener.max_errors:
             return False

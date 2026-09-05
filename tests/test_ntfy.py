@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 import urllib.error
 
-import pytest
-
 from mcpeanut.cli.interactive_shell.ntfy import NtfyIO
 
 

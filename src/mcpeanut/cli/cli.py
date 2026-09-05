@@ -16,8 +16,32 @@ from ..mcp_client.server_manager import MCPServerManager
 from ..orchestration import Orchestrator
 from .base import _build_logging_config, _build_server_configs, _build_orchestration_config
 from mcpeanut.presentation import output
+from mcpeanut.presentation.output import MAX_VERBOSITY
 
 _logger = get_logger(__name__)
+
+def _apply_output_settings(args) -> None:
+    """Resolve the effective verbosity and spinner state from CLI args.
+
+    mcpeanut.yaml supplies the default; the CLI overrides it. Doing
+    this here rather than reading the config constants at each call
+    site is what makes -v/-vv/-vvv and --silent take effect at all —
+    previously both were parsed and then ignored, so output was
+    fixed at whatever `display.verbosity` said.
+
+    `-v` uses argparse's `count` action with default 0, so a value
+    above 0 means the user asked for it explicitly; 0 means the flag
+    was absent and the config default stands.
+    """
+
+    if args.silent:
+        output.set_verbosity(0)
+        output.show_spinner = False
+        return
+
+    if args.verbosity > 0:
+        output.set_verbosity(min(args.verbosity, MAX_VERBOSITY))
+
 
 def main() -> int:
 
@@ -51,6 +75,8 @@ def main() -> int:
             "--ntfy-topic has no effect with a one-shot prompt; "
             "it only applies to interactive mode."
         )
+
+    _apply_output_settings(args)
 
     # Checked here rather than with argparse `choices`, which
     # would force the provider registry to be built while the

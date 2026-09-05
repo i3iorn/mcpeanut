@@ -30,17 +30,19 @@
 #   system_prompt     - the system prompt text
 
 # ------------------------------------------------------------
-# llm — every LLM (Ollama) setting, for every role that calls
+# llm — every LLM setting, for every role that calls
 # a model. This is the ONLY place model names, context windows,
 # token limits, and request timeouts live.
 # ------------------------------------------------------------
 llm:
-  # Seconds to wait for a response from Ollama before giving up.
+  # Seconds to wait for a response from the provider before
+  # giving up.
   # Shared by every role below (default agent loop and every
   # orchestration stage).
   request_timeout: 120.0
 
-  # Provider -
+  # Which model backend every call runs through. Pass an
+  # unknown name to --provider to see the available options.
   provider: ollama
 
   # The plain single-model agent loop (used when --orchestrate
@@ -48,10 +50,10 @@ llm:
   # role below left as "".
   default:
     model: "lfm2.5:latest"      # any model available via `ollama list`
-    context_length: 32768        # context window requested from Ollama, in tokens
+    context_length: 32768        # context window requested from the provider, in tokens
     max_output_tokens: 4096      # max tokens the model may generate per response
 
-  # Orchestration pipeline roles (docs/tool-orchestration-implementation-plan.md).
+  # Orchestration pipeline roles.
   # Only used when --orchestrate is passed. "" for `model` means
   # "fall back to llm.default.model / --model".
 
@@ -149,7 +151,7 @@ display:
 
   # Verbosity (0-3) invalid values give one warning and are then
   # swallowed silently.
-  verbosity: 3
+  verbosity: 0
 
   # Show spinner
   spinner: 1

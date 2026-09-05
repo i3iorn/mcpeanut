@@ -18,8 +18,18 @@ class ListenerSpec:
     name: str
     callable: Callable[[Any], Any]
     is_sync: bool = True
-    timeout_seconds: float = 0.01
-    ttl: int = 2
+
+    # Wall-clock budget for one sync invocation. This was 0.01 —
+    # 10 milliseconds — which essentially any listener doing real
+    # work (a file read, a log write, an HTTP call) blew through.
+    timeout_seconds: float = 5.0
+
+    # Maximum number of invocations, or None for no limit. This
+    # was 2, so a listener registered with defaults ran exactly
+    # twice and was then silently refused forever — directly
+    # contradicting the PERSISTENT default below. Retiring a
+    # listener is `lifetime`'s job; a finite ttl is now opt-in.
+    ttl: int | None = None
     budget: int = 1000
     priority: int = 0
     capabilities: ListenerCapabilities = ListenerCapabilities.ALL

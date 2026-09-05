@@ -11,14 +11,24 @@ CONFIG_FILE_NAME = "mcpeanut.yaml"
 CONFIG_DIR_ENV_VAR = "MCPEANUT_CONFIG_DIR"
 
 
-def _repo_config_dir() -> Path:
+def _packaged_config_dir() -> Path:
     """
-    The config/ directory shipped alongside this repo:
-    <repo_root>/config, computed relative to this file
-    (src/mcpeanut/config/_loader.py -> repo root is 3 parents up).
+    The directory holding the mcpeanut.yaml shipped with the
+    package — which is simply the directory this module lives in.
+
+    mcpeanut.yaml sits inside `mcpeanut.config` (not at the repo
+    root) precisely so this resolves identically from a source
+    checkout and from an installed package. The previous
+    repo-relative walk (`parents[3] / "config"`) only worked from
+    a checkout: installed, it pointed at a nonexistent directory
+    beside site-packages, so every entry point died at import.
+
+    Shipping it requires the [tool.setuptools.package-data] entry
+    in pyproject.toml; without that the file is absent from the
+    wheel and load_raw_config() raises its "unable to read" error.
     """
 
-    return Path(__file__).resolve().parents[3] / "config"
+    return Path(__file__).resolve().parent
 
 
 def resolve_config_dir() -> Path:
@@ -26,9 +36,10 @@ def resolve_config_dir() -> Path:
     Resolve the directory mcpeanut.yaml is loaded from.
 
     MCPEANUT_CONFIG_DIR, if set, takes priority over the
-    repo-relative default. This is the only override point:
-    there is deliberately no --config-dir CLI flag, since that
-    would need a two-pass argument parse (the parser's own
+    packaged default — that is how a user points an installed
+    mcpeanut at their own edited copy. It is the only override
+    point: there is deliberately no --config-dir CLI flag, since
+    that would need a two-pass argument parse (the parser's own
     --help defaults are themselves loaded from this file).
     """
 
@@ -37,7 +48,7 @@ def resolve_config_dir() -> Path:
     if env_value:
         return Path(env_value)
 
-    return _repo_config_dir()
+    return _packaged_config_dir()
 
 
 def load_raw_config() -> dict[str, Any]:

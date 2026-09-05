@@ -110,7 +110,9 @@ class Orchestrator:
     # ========================================================
     # Public API
     # ========================================================
-    def run(self, prompt: str) -> OrchestrationResult:
+    def run(
+        self, prompt: str, *, session_context: str | None = None
+    ) -> OrchestrationResult:
         logger = get_logger("orchestration")
 
         # One Orchestrator instance serves every prompt in an
@@ -145,7 +147,9 @@ class Orchestrator:
             output.verbosity(1, "Planning...")
 
             try:
-                plan = self.planner.plan(prompt, self.tools)
+                plan = self.planner.plan(
+                    prompt, self.tools, session_context=session_context
+                )
             except PlanningError as exc:
                 output.verbosity(1, f"Planning failed: {exc}")
 
@@ -254,6 +258,7 @@ class Orchestrator:
                             prompt,
                             self.tools,
                             failure_context=failure_context,
+                            session_context=session_context,
                         )
                     except PlanningError as replan_exc:
 

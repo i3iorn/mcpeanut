@@ -52,11 +52,13 @@ class Planner:
         self,
         prompt: str,
         tools: ToolRegistry,
+        *,
+        session_context: str | None = None,
     ) -> Plan:
         """Produce a validated plan, retrying on invalid output."""
 
         return self._plan_with_messages(
-            self._initial_messages(prompt, tools)
+            self._initial_messages(prompt, tools, session_context=session_context)
         )
 
     def replan(
@@ -65,13 +67,16 @@ class Planner:
         tools: ToolRegistry,
         *,
         failure_context: str,
+        session_context: str | None = None,
     ) -> Plan:
         """
         Re-invoke the planner after a step exhausted its retry
         budget, with the failure folded into the prompt (Part 2.6).
         """
 
-        messages = self._initial_messages(prompt, tools)
+        messages = self._initial_messages(
+            prompt, tools, session_context=session_context
+        )
 
         messages.append(
             user_message(
@@ -91,12 +96,20 @@ class Planner:
         self,
         prompt: str,
         tools: ToolRegistry,
+        *,
+        session_context: str | None = None,
     ) -> list[ConversationMessage]:
         """Build the planner's opening messages.
 
         The system prompt is not one of them: it is passed to
         chat() out of band so each adapter can place it where
         its API wants it.
+
+        `session_context`, when given, is a summary of earlier
+        turns in the same interactive session — the orchestrator
+        has no persistent Conversation the way the plain agent
+        loop does, so without this every prompt is planned as if
+        it were the first thing the user ever said.
         """
 
         tool_summaries = [
@@ -104,12 +117,15 @@ class Planner:
             for tool in tools
         ]
 
-        return [
-            user_message(
-                f"Available tools: {json.dumps(tool_summaries)}\n"
-                f"User request: {prompt}"
-            ),
-        ]
+        text = (
+            f"Available tools: {json.dumps(tool_summaries)}\n"
+            f"User request: {prompt}"
+        )
+
+        if session_context:
+            text = f"{session_context}\n\n{text}"
+
+        return [user_message(text)]
 
     def _plan_with_messages(
         self,

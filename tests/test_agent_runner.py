@@ -1,11 +1,36 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import pytest
 
 from mcpeanut.agent.tools import ToolRegistry
 from mcpeanut.cli.interactive_shell.agent_runner import AgentRunner
 
 from fakes import FakeMCP, tool_def
+
+
+@dataclass
+class _FakeOrchestrationConfig:
+    context_max_chars: int = 10_000
+
+
+class FakeOrchestrator:
+    """Enough of Orchestrator's surface to drive AgentRunner.run()
+    without a real plan/match/execute/synthesize pipeline."""
+
+    def __init__(self, *, context_max_chars: int = 10_000):
+        self.config = _FakeOrchestrationConfig(context_max_chars)
+        self.calls: list[tuple[str, str | None]] = []
+
+    def run(self, prompt: str, *, session_context: str | None = None):
+        self.calls.append((prompt, session_context))
+        return _FakeOrchestrationResult(answer=f"answer to: {prompt}")
+
+
+@dataclass
+class _FakeOrchestrationResult:
+    answer: str
 
 
 def build_runner(*, orchestrator=None) -> AgentRunner:
@@ -62,3 +87,47 @@ def test_switch_model_is_refused_in_orchestrated_mode():
 
     # The refused switch must not have changed anything.
     assert runner.model == "model-a"
+
+
+def test_orchestrated_run_passes_no_session_context_on_the_first_turn():
+
+    orchestrator = FakeOrchestrator()
+    runner = build_runner(orchestrator=orchestrator)
+
+    runner.run("first prompt")
+
+    assert orchestrator.calls == [("first prompt", None)]
+
+
+def test_orchestrated_run_passes_prior_turns_as_session_context():
+    """Regression lock: Orchestrator.run() builds a fresh RunContext
+    every call, so without AgentRunner threading prior turns through
+    session_context, every prompt in an --orchestrate interactive
+    session is planned with no memory of what came before."""
+
+    orchestrator = FakeOrchestrator()
+    runner = build_runner(orchestrator=orchestrator)
+
+    runner.run("what is the capital of France")
+    runner.run("and its population?")
+
+    second_call_context = orchestrator.calls[1][1]
+
+    assert second_call_context is not None
+    assert "what is the capital of France" in second_call_context
+    assert "answer to: what is the capital of France" in second_call_context
+
+
+def test_session_context_drops_oldest_turns_once_it_exceeds_the_budget():
+
+    orchestrator = FakeOrchestrator(context_max_chars=200)
+    runner = build_runner(orchestrator=orchestrator)
+
+    for i in range(20):
+        runner.run(f"prompt number {i}")
+
+    last_context = orchestrator.calls[-1][1]
+
+    assert last_context is not None
+    assert len(last_context) <= 200
+    assert "prompt number 0" not in last_context

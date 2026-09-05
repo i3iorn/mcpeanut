@@ -329,6 +329,42 @@ def test_a_provider_failure_during_synthesis_falls_back_to_step_summaries():
     assert "search ran" in result.answer
 
 
+def test_session_context_reaches_the_planners_first_message():
+    """The orchestrator itself has no persistent conversation state
+    (a fresh RunContext is built every run()); session_context is
+    the caller's only way to give the planner memory of earlier
+    turns in the same interactive session."""
+
+    orchestrator, mcp = build_orchestrator()
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    orchestrator.tool_matcher_client = FakeProvider(
+        [FakeMessage(tool_calls=(call,))]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    orchestrator.run(
+        "and its population?",
+        session_context="Earlier in this conversation:\n"
+        "User: what is the capital of France\n"
+        "Assistant: Paris",
+    )
+
+    planner_prompt = orchestrator.planner_client.calls[0].messages[-1]["content"]
+
+    assert "what is the capital of France" in planner_prompt
+    assert "and its population?" in planner_prompt
+
+
 def test_replan_context_includes_completed_steps_and_full_attempt_history():
     """Replanning used to see only the failed step's last error.
     It should also see everything that already succeeded, and every

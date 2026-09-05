@@ -31,6 +31,13 @@ class AgentRunner:
 
         self.agent = self._build_agent(model)
 
+        # The orchestrator has no persistent Conversation the way
+        # the plain agent loop does — Orchestrator.run() builds a
+        # fresh RunContext per call — so without this, every prompt
+        # in an --orchestrate interactive session is planned as if
+        # it were the first thing the user ever said.
+        self._turn_history: list[tuple[str, str]] = []
+
     def _build_agent(self, model: str) -> Agent:
 
         model_provider = create_provider(
@@ -89,5 +96,41 @@ class AgentRunner:
 
     def run(self, prompt: str) -> str:
         if self.orchestrator is not None:
-            return self.orchestrator.run(prompt).answer
+            answer = self.orchestrator.run(
+                prompt,
+                session_context=self._render_session_context(),
+            ).answer
+            self._turn_history.append((prompt, answer))
+            return answer
         return self.agent.run(prompt)
+
+    def _render_session_context(self) -> str | None:
+        """Summarize prior turns for the planner.
+
+        Bounded by the same `context_max_chars` the orchestrator
+        already uses to cap step context, dropping the oldest turns
+        first, so a long-running session can't grow this without
+        bound.
+        """
+
+        if not self._turn_history:
+            return None
+
+        max_chars = self.orchestrator.config.context_max_chars
+
+        def render(turns: list[tuple[str, str]]) -> str:
+            lines = ["Earlier in this conversation:"]
+            for turn_prompt, turn_answer in turns:
+                lines.append(f"User: {turn_prompt}")
+                lines.append(f"Assistant: {turn_answer}")
+            return "\n".join(lines)
+
+        while len(render(self._turn_history)) > max_chars and len(self._turn_history) > 1:
+            self._turn_history.pop(0)
+
+        text = render(self._turn_history)
+
+        if len(text) > max_chars:
+            text = text[-max_chars:]
+
+        return text

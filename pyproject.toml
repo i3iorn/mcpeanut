@@ -26,6 +26,13 @@ dev = [
 # as importable packages, so only mcpeanut gets a console script.
 mcpeanut = "mcpeanut:main"
 
+[tool.setuptools.package-data]
+# mcpeanut.yaml is the single source of truth for every shipped
+# default and is read at import time, so it must be installed
+# alongside the code — without this the wheel contains no config
+# and every entry point dies on import.
+"mcpeanut.config" = ["mcpeanut.yaml"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 # mcp_playground has no top-level __init__.py, and its server

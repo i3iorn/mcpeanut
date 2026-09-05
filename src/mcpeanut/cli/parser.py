@@ -100,10 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Register an additional remote MCP server reached "
             "over HTTP, e.g. --remote search=https://example.com/mcp. "
-            "Can be specified multiple times, and combined with "
-            "either --server or --servers-file. On its own, one or "
-            "more --remote flags are enough to run mcpeanut with no "
-            "local server at all."
+            "For a server reached over raw TCP instead, use "
+            "--servers-file with a 'tcp' entry. Can be specified "
+            "multiple times, and combined with either --server or "
+            "--servers-file. On its own, one or more --remote flags "
+            "are enough to run mcpeanut with no local server at all."
         ),
     )
 

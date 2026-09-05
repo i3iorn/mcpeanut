@@ -5,11 +5,15 @@ import sys
 import threading
 from typing import Any
 
-from .transport.tcp import TCPTransport
 from ..logging import get_logger
-from ..config import ServerConfig, StdioServerConfig, RemoteServerConfig
+from ..config import (
+    RemoteServerConfig,
+    ServerConfig,
+    StdioServerConfig,
+    TcpServerConfig,
+)
 from .tool_result import MCPToolResult
-from .transport import MCPTransport, StdioTransport, HttpTransport
+from .transport import HttpTransport, MCPTransport, StdioTransport, TCPTransport
 from ..presentation import output
 
 _logger = get_logger("mcp_client")
@@ -36,7 +40,7 @@ class MCPClient:
 
     @classmethod
     def from_config(cls, config: ServerConfig) -> MCPClient:
-        """Build a client for a StdioServerConfig or RemoteServerConfig."""
+        """Build a client for a Stdio, Remote, or Tcp server config."""
 
         if isinstance(config, StdioServerConfig):
 
@@ -52,6 +56,14 @@ class MCPClient:
             transport = HttpTransport(
                 url=config.url,
                 headers=config.headers,
+                timeout=config.timeout,
+            )
+
+        elif isinstance(config, TcpServerConfig):
+
+            transport = TCPTransport(
+                host=config.host,
+                port=config.port,
                 timeout=config.timeout,
             )
 

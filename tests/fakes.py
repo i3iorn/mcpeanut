@@ -56,7 +56,7 @@ class FakeProvider:
 
     def __init__(
         self,
-        replies: Sequence[FakeMessage],
+        replies: Sequence[FakeMessage | BaseException],
         *,
         model: str = "fake-model",
     ) -> None:
@@ -91,14 +91,31 @@ class FakeProvider:
                 f"scripted replies ({len(self.calls)} calls)."
             )
 
-        return self._replies.pop(0)
+        reply = self._replies.pop(0)
+
+        # Scripting an exception instance (rather than a
+        # FakeMessage) simulates a request-level provider failure
+        # — a dropped connection, a timeout, a backend error —
+        # rather than the model producing bad output.
+        if isinstance(reply, BaseException):
+            raise reply
+
+        return reply
 
 
 @dataclass
 class FakeMCP:
-    """An MCPToolCaller returning canned results by tool name."""
+    """An MCPToolCaller returning canned results by tool name.
+
+    A name listed in `raises` raises that exception instead of
+    returning a result — the shape ToolExecutor's own "don't
+    repeat known failures" cache reacts to, since a returned
+    error result (is_error=True) is a normal tool outcome, not a
+    call_tool()-level failure.
+    """
 
     results: dict[str, MCPToolResult] = field(default_factory=dict)
+    raises: dict[str, BaseException] = field(default_factory=dict)
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
 
     def call_tool(
@@ -108,6 +125,9 @@ class FakeMCP:
     ) -> MCPToolResult:
 
         self.calls.append((name, arguments))
+
+        if name in self.raises:
+            raise self.raises[name]
 
         if name not in self.results:
             return MCPToolResult.error(f"Unknown MCP tool: {name}")

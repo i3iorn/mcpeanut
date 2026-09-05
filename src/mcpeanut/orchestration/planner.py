@@ -122,15 +122,42 @@ class Planner:
         for attempt in range(1, attempts + 1):
 
             output.verbosity(2, f"Planner attempt {attempt}/{attempts}...")
-            output.verbosity(3, 
+            output.verbosity(3,
                 f"Planner prompt: {messages[-1]['content']}"
             )
 
-            response = self.provider.chat(
-                messages=messages,
-                tools=(),
-                system=_PLANNER_SYSTEM_PROMPT,
-            )
+            try:
+                response = self.provider.chat(
+                    messages=messages,
+                    tools=(),
+                    system=_PLANNER_SYSTEM_PROMPT,
+                )
+
+            except Exception as exc:
+
+                # A request-level failure (dropped connection,
+                # timeout, backend error) is not the same as the
+                # model producing a bad plan: nothing was said that
+                # needs correcting, so retry with the same messages
+                # rather than injecting a correction about output
+                # that doesn't exist.
+                last_error = f"model backend request failed: {exc}"
+
+                output.verbosity(
+                    2, f"Planner attempt {attempt} failed: {last_error}"
+                )
+
+                _logger.warning(
+                    "Planner request failed.",
+                    extra={
+                        "event": "planner_request_failed",
+                        "attempt": attempt,
+                        "error": last_error,
+                    },
+                    exc_info=True,
+                )
+
+                continue
 
             raw_output = response.content
 

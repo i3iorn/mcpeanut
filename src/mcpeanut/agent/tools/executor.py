@@ -27,6 +27,24 @@ class ToolExecutor:
         self.max_result_chars = max_result_chars
         self._failed_calls: set[str] = set()
 
+    def reset_failure_memory(self) -> None:
+        """
+        Forget every call signature previously recorded as failed.
+
+        The "don't repeat known failures" guard below is meant to
+        stop one model from looping on the same bad call within a
+        single request. A caller that reuses one ToolExecutor
+        across otherwise-unrelated requests (the orchestrator
+        reuses one for its whole process lifetime, since it's
+        cheaper than rebuilding tool wiring per prompt) must call
+        this at the start of each request — otherwise a failure in
+        one conversation permanently and silently blocks a
+        legitimate retry of the same call in a completely
+        different, later conversation.
+        """
+
+        self._failed_calls.clear()
+
     def execute(
         self,
         call: ToolCall,

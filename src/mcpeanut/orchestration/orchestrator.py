@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ..agent.messages import user_message
+from ..agent.messages import tool_result_message, user_message
 from ..agent.providers import ModelSettings, create_provider
 from ..agent.tools import ToolCall, ToolExecutor, ToolRegistry
 from ..logging import get_logger, get_run_id, run_context
@@ -111,6 +111,14 @@ class Orchestrator:
     def run(self, prompt: str) -> OrchestrationResult:
         logger = get_logger("orchestration")
 
+        # One Orchestrator instance serves every prompt in an
+        # interactive session, but the "don't repeat a known
+        # failure" guard on the executor is meant to bound a
+        # single request, not the process lifetime — otherwise a
+        # tool failure in one unrelated conversation silently and
+        # permanently blocks retrying that same call later.
+        self.executor.reset_failure_memory()
+
         with run_context() as run_id:
 
             logger.info(
@@ -207,7 +215,11 @@ class Orchestrator:
 
                     replans_used += 1
 
-                    failure_context = _summarize_failure(exc)
+                    failure_context = _build_replan_context(
+                        exc,
+                        context,
+                        max_chars=self.config.context_max_chars,
+                    )
 
                     output.verbosity(
                         1,
@@ -393,13 +405,46 @@ class Orchestrator:
 
             available_tools = tuple(self.tools)
 
-            raw_call = self.tool_matcher.propose(
-                step,
-                available_tools,
-                messages,
-                attempt=attempt_number,
-                available_tool_names=sorted(known_tool_names),
-            )
+            try:
+                raw_call = self.tool_matcher.propose(
+                    step,
+                    available_tools,
+                    messages,
+                    attempt=attempt_number,
+                    available_tool_names=sorted(known_tool_names),
+                )
+
+            except Exception as exc:
+
+                # A request-level failure (dropped connection,
+                # timeout, backend error) is not a mistake the
+                # model made, so it shouldn't cost a permanent
+                # failure the way an exhausted retry budget does —
+                # every other failure mode in this loop (bad tool
+                # name, bad arguments, execution error) is retried
+                # the same way. propose() raises before mutating
+                # `messages`, so the conversation is untouched and
+                # simply retrying is safe.
+                error = f"Tool matcher request failed: {exc}"
+
+                logger.warning(
+                    "Tool matcher request failed.",
+                    extra={
+                        "event": "tool_matcher_request_failed",
+                        "step_id": step.step_id,
+                        "attempt": attempt_number,
+                        "error": error,
+                    },
+                    exc_info=True,
+                )
+
+                attempts.append(
+                    StepAttempt(
+                        attempt_number, None, (), None, error
+                    )
+                )
+
+                continue
 
             if self.training_example_writer is not None:
                 self.training_example_writer.record(
@@ -495,11 +540,18 @@ class Orchestrator:
                     )
                 )
 
+                # A tool call was proposed (raw_call is not None
+                # here), so its tool_calls entry needs an
+                # answering tool message, not a bare user message
+                # — otherwise the conversation is malformed for
+                # any provider that enforces that pairing.
                 messages.append(
-                    user_message(
+                    tool_result_message(
                         "That tool call was invalid: "
                         f"{'; '.join(validation_errors)}. "
-                        "Call an appropriate tool again, correcting these issues."
+                        "Call an appropriate tool again, correcting these issues.",
+                        tool_call_id=raw_call.id,
+                        name=raw_call.name,
                     )
                 )
 
@@ -554,9 +606,11 @@ class Orchestrator:
                 )
 
                 messages.append(
-                    user_message(
+                    tool_result_message(
                         "That tool call executed but failed: "
-                        f"{result.error_message}. Try a different approach."
+                        f"{result.error_message}. Try a different approach.",
+                        tool_call_id=raw_call.id,
+                        name=raw_call.name,
                     )
                 )
 
@@ -665,17 +719,39 @@ class Orchestrator:
             f"Synthesis prompt: {messages[-1]['content']}"
         )
 
-        response = self.synthesizer_client.chat(
-            messages=messages,
-            tools=(),
-            system=_SYNTHESIZER_SYSTEM_PROMPT,
-        )
+        answer = ""
 
-        output.verbosity(3,
-            f"Synthesizer response: {response.content}"
-        )
+        try:
+            response = self.synthesizer_client.chat(
+                messages=messages,
+                tools=(),
+                system=_SYNTHESIZER_SYSTEM_PROMPT,
+            )
 
-        answer = response.content.strip()
+            output.verbosity(3,
+                f"Synthesizer response: {response.content}"
+            )
+
+            answer = response.content.strip()
+
+        except Exception as exc:
+
+            # Every step already succeeded by the time we get
+            # here; losing that because the final write-up call
+            # happened to fail would report a working run as a
+            # crash. Fall back to the raw step summaries the same
+            # way an empty synthesizer reply already does below.
+            output.verbosity(1, f"Synthesis failed: {exc}")
+
+            _logger.warning(
+                "Synthesizer request failed; falling back to "
+                "step summaries.",
+                extra={
+                    "event": "synthesizer_request_failed",
+                    "error": str(exc),
+                },
+                exc_info=True,
+            )
 
         if answer:
             return answer
@@ -685,17 +761,61 @@ class Orchestrator:
         )
 
 
-def _summarize_failure(exc: CircuitBreakerTripped) -> str:
+def _build_replan_context(
+    exc: CircuitBreakerTripped,
+    context: RunContext,
+    *,
+    max_chars: int,
+) -> str:
+    """
+    Summarize a tripped step for the planner's replan prompt.
 
-    last_attempt = exc.attempts[-1] if exc.attempts else None
+    Two things the previous single-line version threw away, both
+    of which matter to a model trying to avoid repeating the same
+    mistake: every attempt's error (not just the last one — a step
+    that tried the wrong tool, then bad arguments, then hit a real
+    execution error looks very different from one that failed the
+    same way three times), and the output of steps that already
+    succeeded (by the time a CircuitBreakerTripped is raised,
+    `context` already holds every result from the failed round —
+    see _run_plan_to_completion). Without the latter, replanning
+    is blind to confirmed-good work and may redo it or contradict
+    it.
+    """
 
-    reason = (
-        last_attempt.error
-        if last_attempt and last_attempt.error
-        else "unknown error"
+    lines: list[str] = []
+
+    completed = [result for result in context.all_results() if result.success]
+
+    if completed:
+
+        lines.append("Already completed successfully:")
+
+        for result in completed:
+
+            text = result.text.strip()
+
+            if len(text) > max_chars:
+                text = text[:max_chars] + "... (truncated)"
+
+            lines.append(
+                f"- {result.step.description}: {text or '(no output)'}"
+            )
+
+        lines.append("")
+
+    lines.append(
+        f"Step '{exc.step.step_id}' ({exc.step.description!r}) failed "
+        f"after {len(exc.attempts)} attempt(s):"
     )
 
-    return (
-        f"step '{exc.step.step_id}' ({exc.step.description!r}) "
-        f"failed after {len(exc.attempts)} attempt(s): {reason}"
-    )
+    if exc.attempts:
+
+        for attempt in exc.attempts:
+            reason = attempt.error or "unknown error"
+            lines.append(f"  Attempt {attempt.attempt_number}: {reason}")
+
+    else:
+        lines.append("  (no attempts were recorded)")
+
+    return "\n".join(lines)

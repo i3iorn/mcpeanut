@@ -6,6 +6,7 @@ from .models import PlanStep
 from ..agent.messages import (
     ConversationMessage,
     NeutralToolCall,
+    tool_result_message,
     user_message,
 )
 from ..agent.protocols import ProviderClient
@@ -88,6 +89,43 @@ class ToolMatcher:
         )
 
         messages.append(response.to_conversation_message())
+
+        # This matcher is deliberately single-shot: exactly one
+        # tool call per turn (see the class docstring). If the
+        # model proposes more anyway, only the first is ever
+        # executed — but every tool_calls entry on an assistant
+        # turn must still get an answering tool message, or the
+        # conversation becomes malformed for any provider that
+        # enforces that pairing (Ollama doesn't, but this
+        # shouldn't only work by accident of which provider is
+        # selected). Closing out the rest also tells the model,
+        # in-band, that the extra calls didn't run.
+        if len(response.tool_calls) > 1:
+
+            _logger.warning(
+                "Tool matcher proposed multiple tool calls; only "
+                "the first will be used.",
+                extra={
+                    "event": "tool_matcher_extra_calls_dropped",
+                    "step_id": step.step_id,
+                    "attempt": attempt,
+                    "used_tool": response.tool_calls[0].name,
+                    "dropped_tools": [
+                        tc.name for tc in response.tool_calls[1:]
+                    ],
+                },
+            )
+
+            for extra_call in response.tool_calls[1:]:
+                messages.append(
+                    tool_result_message(
+                        "This tool call was not executed: only one "
+                        "tool call is allowed per turn, and the "
+                        "first proposed call was used instead.",
+                        tool_call_id=extra_call.id,
+                        name=extra_call.name,
+                    )
+                )
 
         if response.has_tool_calls:
             matcher_summary =[tc.name for tc in response.tool_calls]

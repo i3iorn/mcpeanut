@@ -3,7 +3,6 @@ from .model.listener import ListenerSpec
 from .registry.hooks import HookRegistry
 from .registry.listeners import ListenerRegistry
 from .core.engine import HookEngine
-from ..config._loader import require
 
 HOOKS = HookRegistry()
 LISTENERS = ListenerRegistry()

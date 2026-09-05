@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mcp-playground"
+name = "mcpeanut"
 version = "0.1.0"
-description = "A tiny Ollama + MCP CLI agent (mcpeanut)."
+description = "A tiny MCP CLI agent with a pluggable model provider."
 requires-python = ">=3.10"
 dependencies = [
     "docstring-parser>=0.16",
@@ -20,10 +20,6 @@ dev = [
 ]
 
 [project.scripts]
-# mcp_playground's servers (filesystem-mcp, reference-mcp) are run
-# as standalone subprocesses (see config/mcpeanut.yaml /
-# src/mcp_playground/mcpeanut.servers.example.json), not installed
-# as importable packages, so only mcpeanut gets a console script.
 mcpeanut = "mcpeanut:main"
 
 [tool.setuptools.package-data]
@@ -35,11 +31,6 @@ mcpeanut = "mcpeanut:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-# mcp_playground has no top-level __init__.py, and its server
-# directories (filesystem-mcp/, reference-mcp/) use hyphenated
-# names that aren't valid Python package identifiers — both are
-# launched as scripts, not imported, so neither is discovered
-# here. Only mcpeanut (and its subpackages) is installed.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

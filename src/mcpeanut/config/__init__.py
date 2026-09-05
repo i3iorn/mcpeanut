@@ -94,9 +94,21 @@ MAX_TOOL_RESULT_CHARS: int = _require(
 #
 # Unlike the rest of this module, server registration is
 # deliberately NOT part of mcpeanut.yaml: it's per-deployment,
-# often supplied by whoever wrote the MCP server itself (see
-# mcp_playground/mcpeanut.servers.example.json), not a default
-# mcpeanut ships with an opinion about.
+# often supplied by whoever wrote the MCP server itself, not a
+# default mcpeanut ships with an opinion about. Point --servers-file
+# at a JSON file of this shape (see load_server_configs below for
+# the authoritative schema):
+#
+#   {
+#     "servers": [
+#       {"name": "local", "command": "python", "args": ["server.py"]},
+#       {"type": "remote", "name": "search",
+#        "url": "https://example.com/mcp",
+#        "headers": {"Authorization": "Bearer ..."}},
+#       {"type": "tcp", "name": "internal",
+#        "host": "localhost", "port": 9000}
+#     ]
+#   }
 #
 
 @dataclass(frozen=True, slots=True)
@@ -403,7 +415,7 @@ _VALID_LOG_LEVELS = {
 # ============================================================
 #
 # Every knob the orchestration harness exposes (Part 2 of
-# docs/tool-orchestration-implementation-plan.md). Model/token
+# multi-stage orchestration pipeline). Model/token
 # settings come from mcpeanut.yaml's "llm.planner" /
 # "llm.tool_matcher" / "llm.synthesizer" sections; control-flow
 # settings (retries, replans, parallelism) come from its

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+from importlib import metadata
 from typing import Any
 
 from ..logging import get_logger
@@ -16,6 +17,22 @@ from .transport import HttpTransport, MCPTransport, StdioTransport, TCPTransport
 from ..presentation import output
 
 _logger = get_logger("mcp_client")
+
+
+def _client_version() -> str:
+    """The version mcpeanut announces to MCP servers.
+
+    Read from installed package metadata rather than hardcoded, so
+    it can't drift from pyproject.toml the way the previous literal
+    "1.0.0" did (while the package declared 0.1.0). Falls back to
+    "0+unknown" when running from a source tree that was never
+    installed, since a missing version must not break the handshake.
+    """
+
+    try:
+        return metadata.version("mcpeanut")
+    except metadata.PackageNotFoundError:
+        return "0+unknown"
 
 
 class MCPClient:
@@ -184,8 +201,8 @@ class MCPClient:
                 "protocolVersion": "2025-06-18",
                 "capabilities": {},
                 "clientInfo": {
-                    "name": "ollama-mcp-cli",
-                    "version": "1.0.0",
+                    "name": "mcpeanut",
+                    "version": _client_version(),
                 },
             },
         )

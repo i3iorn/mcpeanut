@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,26 @@ class UserOption:
     cli_key: str
     yaml_key: str
     description: str
+    validate: Callable[[str], None] | None = None
+
+
+def _validate_servers_file_path(value: str) -> None:
+    """Catch a bad --servers-file path at `config set` time.
+
+    Without this, a typo or a since-moved/deleted file only
+    surfaces later, opaquely, the next time a bare `mcpeanut`
+    invocation with no server flags of its own tries to auto-load
+    it (see cli/base.py) — by then the person setting it has long
+    since moved on.
+    """
+
+    path = Path(value)
+
+    if not path.is_file():
+        raise ValueError(
+            f"'{value}' is not a file. --servers-file must point to "
+            "an existing JSON file."
+        )
 
 
 USER_OPTIONS: dict[str, UserOption] = {
@@ -51,6 +72,7 @@ USER_OPTIONS: dict[str, UserOption] = {
                 "automatically when a run gives no --servers-file, "
                 "--server, or --remote of its own."
             ),
+            validate=_validate_servers_file_path,
         ),
     )
 }
@@ -193,6 +215,9 @@ def set_user_setting(cli_key: str, value: str) -> None:
         raise ValueError(
             f"Value for '{cli_key}' cannot be empty."
         )
+
+    if option.validate is not None:
+        option.validate(value)
 
     settings = load_user_settings()
     settings[option.yaml_key] = value

@@ -119,6 +119,39 @@ Three roles are involved, each of which can use a different model (see `llm.plan
 When a step exhausts its retries, the harness escalates back to the planner with the
 failure and what already succeeded, and tries a revised plan.
 
+## Training and evaluating a tool-matching model
+
+The orchestration pipeline uses a separate model for each role, so the
+tool-matcher is a narrow, self-contained task you can specialise a small model
+for. Two flags close that loop.
+
+**Capture** — every tool-matcher turn that proposed a call is appended as one
+JSONL row (the step, the tools that were available, the prompt, and the call
+the model chose):
+
+```bash
+mcpeanut --orchestrate --training-examples data/matcher.jsonl "..."
+```
+
+**Score** — the same file is directly usable as an eval set, no conversion:
+the recorded call is the expected answer.
+
+```bash
+mcpeanut eval data/matcher.jsonl                      # the configured matcher model
+mcpeanut eval data/matcher.jsonl --model my-finetune  # something you trained
+mcpeanut eval data/matcher.jsonl --json               # for diffing two runs in CI
+```
+
+Two accuracies are reported, because they fail for different reasons: **tool
+accuracy** (did it reach for the right tool) and **exact match** (right tool
+*and* identical arguments). A model that picks the right tool but fumbles the
+arguments is a different — usually easier — problem than one reaching for the
+wrong tool entirely.
+
+Curate before you trust it: delete or correct the rows where the matcher was
+wrong, and what remains is a frozen regression set. Point
+`llm.tool_matcher.model` at a fine-tune and re-run to compare.
+
 ## Configuration
 
 Every shipped default lives in `src/mcpeanut/config/mcpeanut.yaml` — model names, context

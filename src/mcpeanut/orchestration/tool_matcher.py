@@ -25,6 +25,18 @@ with plain text — always use a tool call.
 _logger = get_logger("tool_matcher")
 
 
+def tool_matcher_system_prompt() -> str:
+    """The system prompt every tool-matcher call is made with.
+
+    Public because the evaluation harness replays recorded cases
+    against this exact prompt: a copy there would silently drift
+    from what the agent really sends, and the eval would stop
+    measuring the thing being changed.
+    """
+
+    return with_runtime_context(_TOOL_MATCHER_SYSTEM_PROMPT)
+
+
 class ToolMatcher:
     """
     Proposes a tool call for one plan step (Part 2.3, 2.5).
@@ -109,7 +121,7 @@ class ToolMatcher:
         response = self.provider.chat(
             messages=messages,
             tools=tools,
-            system=with_runtime_context(_TOOL_MATCHER_SYSTEM_PROMPT),
+            system=tool_matcher_system_prompt(),
         )
 
         messages.append(response.to_conversation_message())

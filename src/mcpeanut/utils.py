@@ -5,5 +5,5 @@ class CanBeLogged:
             for attr
             in self.__dir__()
             if not attr.startswith("_")
-               and not callable(attr)
+               and not callable(self.__getattribute__(attr))
         }}}

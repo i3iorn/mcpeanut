@@ -1,8 +1,11 @@
 from mcpeanut.agent import Agent, ToolRegistry
 from mcpeanut.agent.config import AgentConfig
 from mcpeanut.agent.providers import ModelSettings, create_provider
+from mcpeanut.logging import get_logger
 from mcpeanut.mcp_client import MCPToolCaller
 from mcpeanut.orchestration import Orchestrator
+
+_logger = get_logger("interactive_shell.agent_runner")
 
 
 class AgentRunner:
@@ -26,23 +29,108 @@ class AgentRunner:
         self.orchestrator = orchestrator
         self.provider = provider
 
+        self.agent = self._build_agent(model)
+
+        # The orchestrator has no persistent Conversation the way
+        # the plain agent loop does — Orchestrator.run() builds a
+        # fresh RunContext per call — so without this, every prompt
+        # in an --orchestrate interactive session is planned as if
+        # it were the first thing the user ever said.
+        self._turn_history: list[tuple[str, str]] = []
+
+    def _build_agent(self, model: str) -> Agent:
+
         model_provider = create_provider(
-            provider,
+            self.provider,
             ModelSettings(
                 model=model,
-                context_length=context_length,
-                max_output_tokens=max_output_tokens,
+                context_length=self.context_length,
+                max_output_tokens=self.max_output_tokens,
             ),
         )
 
-        self.agent = Agent(
+        return Agent(
             provider=model_provider,
-            tools=tools,
-            mcp=mcp,
-            config=AgentConfig(max_iterations=max_iterations),
+            tools=self.tools,
+            mcp=self.mcp,
+            config=AgentConfig(max_iterations=self.max_iterations),
+        )
+
+    def switch_model(self, new_model: str) -> None:
+        """
+        Point the plain-agent loop at a different model.
+
+        Not supported in orchestrated mode: the orchestrator builds
+        up to three separate provider clients (planner, tool
+        matcher, synthesizer) at construction time, and a bare model
+        name has no way to say which of those a caller means to
+        replace.
+
+        The existing conversation history is preserved across the
+        switch — this changes which model answers the next turn,
+        not the fact that it's still the same ongoing conversation.
+        """
+
+        if self.orchestrator is not None:
+            raise ValueError(
+                "Switching models isn't supported in --orchestrate "
+                "mode: the planner, tool matcher, and synthesizer "
+                "each use their own model."
+            )
+
+        previous_model = self.model
+        new_agent = self._build_agent(new_model)
+        new_agent.conversation = self.agent.conversation
+
+        self.agent = new_agent
+        self.model = new_model
+
+        _logger.info(
+            "Switched model.",
+            extra={
+                "event": "model_switched",
+                "previous_model": previous_model,
+                "new_model": new_model,
+            },
         )
 
     def run(self, prompt: str) -> str:
         if self.orchestrator is not None:
-            return self.orchestrator.run(prompt).answer
+            answer = self.orchestrator.run(
+                prompt,
+                session_context=self._render_session_context(),
+            ).answer
+            self._turn_history.append((prompt, answer))
+            return answer
         return self.agent.run(prompt)
+
+    def _render_session_context(self) -> str | None:
+        """Summarize prior turns for the planner.
+
+        Bounded by the same `context_max_chars` the orchestrator
+        already uses to cap step context, dropping the oldest turns
+        first, so a long-running session can't grow this without
+        bound.
+        """
+
+        if not self._turn_history:
+            return None
+
+        max_chars = self.orchestrator.config.context_max_chars
+
+        def render(turns: list[tuple[str, str]]) -> str:
+            lines = ["Earlier in this conversation:"]
+            for turn_prompt, turn_answer in turns:
+                lines.append(f"User: {turn_prompt}")
+                lines.append(f"Assistant: {turn_answer}")
+            return "\n".join(lines)
+
+        while len(render(self._turn_history)) > max_chars and len(self._turn_history) > 1:
+            self._turn_history.pop(0)
+
+        text = render(self._turn_history)
+
+        if len(text) > max_chars:
+            text = text[-max_chars:]
+
+        return text

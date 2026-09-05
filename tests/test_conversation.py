@@ -29,6 +29,31 @@ def test_context_extends_the_system_prompt_at_any_point():
     assert "user_id: 42" in conversation.system_prompt
 
 
+def test_context_replaces_rather_than_duplicates_a_repeated_key():
+    """Regression lock: add_context() used to append a new line per
+    call even when the key was already present, so a caller that
+    refreshes the same piece of context every turn (e.g. the current
+    date) would accumulate one stale line per turn for the life of
+    the conversation."""
+
+    conversation = Conversation("be helpful")
+    conversation.add_context({"user_id": 42})
+    conversation.add_context({"user_id": 43})
+
+    assert conversation.system_prompt.count("user_id:") == 1
+    assert "user_id: 43" in conversation.system_prompt
+    assert "user_id: 42" not in conversation.system_prompt
+
+
+def test_context_value_of_none_removes_the_key():
+
+    conversation = Conversation("be helpful")
+    conversation.add_context({"user_id": 42})
+    conversation.add_context({"user_id": None})
+
+    assert "user_id" not in conversation.system_prompt
+
+
 def test_a_tool_message_cannot_be_first():
 
     conversation = Conversation()

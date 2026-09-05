@@ -1,6 +1,8 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Tuple
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -10,11 +12,19 @@ class Rating:
     context: str | None = None
 
     @classmethod
-    def from_string(cls, s: str) -> 'Rating':
-        vallue, *parts = s.split(' ')
+    def from_string(cls, s: str) -> Rating:
+        value, *parts = s.split(' ')
         tags = [part for part in parts if part.startswith('#')]
         context = ' '.join(part for part in parts if not part.startswith('#')) or None
-        return cls(int(vallue), tags, context)
+        return cls(int(value), tags, context)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "value": self.value,
+            "tags": list(self.tags),
+            "context": self.context,
+        }
+
 
 @dataclass(frozen=True)
 class FeedbackRecord:
@@ -24,4 +34,19 @@ class FeedbackRecord:
     timestamp: datetime
     model: str
 
-    
+    def to_dict(self) -> dict[str, Any]:
+        """
+        Render this record as a JSON-safe dict.
+
+        Plain `__dict__` isn't safe here: `rating` is a nested
+        dataclass and `timestamp` is a datetime, neither of which
+        `json.dumps` can serialize on its own.
+        """
+
+        return {
+            "prompt": self.prompt,
+            "answer": self.answer,
+            "rating": self.rating.to_dict(),
+            "timestamp": self.timestamp.isoformat(),
+            "model": self.model,
+        }

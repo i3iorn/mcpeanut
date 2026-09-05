@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime
+
 from mcpeanut.agent.agent import Agent
 from mcpeanut.agent.config import AgentConfig, ASSISTANT_ROLE, TOOL_ROLE
 from mcpeanut.agent.messages import NeutralToolCall
@@ -54,6 +56,34 @@ def test_system_prompt_travels_out_of_band():
     assert all(
         message["role"] != "system" for message in call.messages
     )
+
+
+def test_current_date_is_injected_into_the_system_prompt():
+    """Models otherwise have no way to know 'today' beyond their
+    training cutoff, and every prompt asking for something
+    date-relative (deadlines, "this week", relative scheduling)
+    depends on it."""
+
+    agent, provider, _ = build_agent([FakeMessage(content="done")])
+
+    agent.run("hi there")
+
+    today = datetime.date.today().isoformat()
+    assert f"current_date: {today}" in provider.calls[0].system
+
+
+def test_current_date_is_not_duplicated_across_runs():
+    """Agent instances (and interactive sessions) live across many
+    runs; refreshing the date must replace, not accumulate."""
+
+    agent, provider, _ = build_agent(
+        [FakeMessage(content="first"), FakeMessage(content="second")]
+    )
+
+    agent.run("hi there")
+    agent.run("hi again")
+
+    assert provider.calls[-1].system.count("current_date:") == 1
 
 
 def test_tool_call_result_carries_the_matching_id():

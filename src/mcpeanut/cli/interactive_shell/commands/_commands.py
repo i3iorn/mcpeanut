@@ -194,11 +194,14 @@ def model_fn(command_input: CommandInput) -> CommandResult:
     requested_model = command_input.get("model")
 
     if requested_model:
+        # The actual switch happens in InteractiveSession, which
+        # holds the AgentRunner this command has no reference to.
+        # `state` is how a command asks the session to act on its
+        # behalf; the session reports success or failure once the
+        # switch has actually been attempted.
         return CommandResult(
             handled=True,
-            message=[
-                f"Requested model: {requested_model}"
-            ],
+            state={"model": requested_model},
         )
 
     print(
@@ -231,7 +234,7 @@ model_command = InteractiveCommand(
 
 def help_fn(command_input: CommandInput) -> CommandResult:
     output.help(
-        commands=COMMAND_REGISTRY,
+        commands=sorted(COMMAND_REGISTRY, key=lambda c: c.name),
         width=command_input.columns,
     )
 

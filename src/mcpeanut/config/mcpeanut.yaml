@@ -149,7 +149,7 @@ display:
 
   # Verbosity (0-3) invalid values give one warning and are then
   # swallowed silently.
-  verbosity: 3
+  verbosity: 0
 
   # Show spinner
   spinner: 1

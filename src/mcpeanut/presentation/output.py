@@ -7,7 +7,11 @@ from warnings import warn
 from .terminal import Terminal
 from .types import Command, Tool
 from .widgets import PeanutWidgets
-from ..config import VERBOSITY
+from ..config import SHOW_SPINNER, VERBOSITY
+
+
+MIN_VERBOSITY = 0
+MAX_VERBOSITY = 3
 
 
 class Output:
@@ -18,9 +22,54 @@ class Output:
         self,
         terminal: Terminal,
         widgets: PeanutWidgets,
+        verbosity: int | None = None,
+        show_spinner: bool | None = None,
     ):
         self.terminal = terminal
         self.widgets = widgets
+
+        # Runtime state, not frozen module constants: the config
+        # file supplies the default, and the CLI overrides it once
+        # arguments are parsed (see cli.main). Reading the config
+        # constant directly at each call site — which is what this
+        # used to do — made -v/-vv/-vvv and --silent inert, since
+        # nothing could change the value after import.
+        self._verbosity = (
+            VERBOSITY if verbosity is None else verbosity
+        )
+        self.show_spinner = (
+            bool(SHOW_SPINNER) if show_spinner is None else show_spinner
+        )
+
+    @property
+    def verbosity_level(self) -> int:
+        """The threshold messages are currently gated against."""
+
+        return self._verbosity
+
+    def set_verbosity(self, level: int) -> None:
+        """Set the threshold `verbosity()` messages are gated against.
+
+        An out-of-range level warns once and is clamped rather than
+        raising: this value can come from a hand-edited
+        mcpeanut.yaml, and a typo there should not take down the
+        whole CLI.
+        """
+
+        if not isinstance(level, int) or isinstance(level, bool):
+            raise TypeError(
+                f"Verbosity level must be an int, not {type(level).__name__}."
+            )
+
+        if level < MIN_VERBOSITY or level > MAX_VERBOSITY:
+            warn(
+                f"Verbosity levels available are "
+                f"{MIN_VERBOSITY}-{MAX_VERBOSITY}; clamping {level}.",
+                stacklevel=2,
+            )
+            level = max(MIN_VERBOSITY, min(MAX_VERBOSITY, level))
+
+        self._verbosity = level
 
     def response(
         self,
@@ -119,11 +168,11 @@ class Output:
         print(f"✗ {message}", file=sys.stderr)
 
     def verbosity(self, lvl: int, msg: str) -> None:
-        if lvl < 0 or lvl > 3:
+        if lvl < MIN_VERBOSITY or lvl > MAX_VERBOSITY:
             raise ValueError(f"Verbosity levels available is 0-3. Attempted to use {lvl}.")
 
         if not isinstance(msg, str):
             raise TypeError(f"Message must be of type str, not {type(msg)}.")
 
-        if lvl <= VERBOSITY:
+        if lvl <= self._verbosity:
             print(str("v"*lvl).rjust(4) + " " + msg)

@@ -28,7 +28,15 @@ def test_close_respects_verbose_false(capsys):
     assert "Stopping MCP server" not in (captured.out + captured.err)
 
 
-def test_close_still_reports_when_verbose(capsys):
+def test_close_still_reports_when_verbose(capsys, monkeypatch):
+    """Two gates apply, and both must pass: `verbose` says the
+    caller permits the message at all, and output.verbosity() then
+    gates it on the current threshold. The message is emitted at
+    level 1, so the threshold has to be at least 1."""
+
+    from mcpeanut.presentation import output
+
+    monkeypatch.setattr(output, "_verbosity", 1)
 
     client = MCPClient(RecordingTransport(), name="srv")
 

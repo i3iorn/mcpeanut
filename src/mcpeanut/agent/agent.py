@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import datetime
 
-from mcpeanut.config import SHOW_SPINNER
 from mcpeanut.mcp_client import MCPToolResult
 from mcpeanut.logging import get_logger
 from mcpeanut.mcp_client import MCPToolCaller
@@ -97,7 +96,9 @@ class Agent:
 
         spinner = None
 
-        if SHOW_SPINNER:
+        # Read off `output` rather than the frozen config constant,
+        # so --silent can actually turn the spinner off.
+        if output.show_spinner:
             spinner = Spinner("MCPeanut is working")
             spinner.start()
 

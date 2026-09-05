@@ -2,6 +2,11 @@ from __future__ import annotations
 
 import json
 
+from ..agent.messages import (
+    ConversationMessage,
+    assistant_message,
+    user_message,
+)
 from ..agent.protocols import ProviderClient
 from ..agent.tools import ToolRegistry
 from ..config import OrchestrationConfig
@@ -69,14 +74,11 @@ class Planner:
         messages = self._initial_messages(prompt, tools)
 
         messages.append(
-            {
-                "role": "user",
-                "content": (
-                    "The previous plan could not be completed: "
-                    f"{failure_context}\n"
-                    "Produce a revised plan that avoids this failure."
-                ),
-            }
+            user_message(
+                "The previous plan could not be completed: "
+                f"{failure_context}\n"
+                "Produce a revised plan that avoids this failure."
+            )
         )
 
         return self._plan_with_messages(messages)
@@ -89,7 +91,13 @@ class Planner:
         self,
         prompt: str,
         tools: ToolRegistry,
-    ) -> list[dict]:
+    ) -> list[ConversationMessage]:
+        """Build the planner's opening messages.
+
+        The system prompt is not one of them: it is passed to
+        chat() out of band so each adapter can place it where
+        its API wants it.
+        """
 
         tool_summaries = [
             {"name": tool.name, "description": tool.description}
@@ -97,22 +105,15 @@ class Planner:
         ]
 
         return [
-            {
-                "role": "system",
-                "content": _PLANNER_SYSTEM_PROMPT,
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"Available tools: {json.dumps(tool_summaries)}\n"
-                    f"User request: {prompt}"
-                ),
-            },
+            user_message(
+                f"Available tools: {json.dumps(tool_summaries)}\n"
+                f"User request: {prompt}"
+            ),
         ]
 
     def _plan_with_messages(
         self,
-        messages: list[dict],
+        messages: list[ConversationMessage],
     ) -> Plan:
 
         last_error: str = "unknown error"
@@ -127,7 +128,8 @@ class Planner:
 
             response = self.provider.chat(
                 messages=messages,
-                tools=[],
+                tools=(),
+                system=_PLANNER_SYSTEM_PROMPT,
             )
 
             raw_output = response.content
@@ -172,21 +174,13 @@ class Planner:
                     },
                 )
 
+                messages.append(assistant_message(raw_output))
                 messages.append(
-                    {
-                        "role": "assistant",
-                        "content": raw_output,
-                    }
-                )
-                messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "Your last output was not a valid plan: "
-                            f"{last_error}. Reply again with ONLY the "
-                            "corrected JSON object."
-                        ),
-                    }
+                    user_message(
+                        "Your last output was not a valid plan: "
+                        f"{last_error}. Reply again with ONLY the "
+                        "corrected JSON object."
+                    )
                 )
 
                 continue

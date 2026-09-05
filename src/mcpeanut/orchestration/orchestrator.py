@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ..agent.messages import user_message
 from ..agent.providers import ModelSettings, create_provider
 from ..agent.tools import ToolCall, ToolExecutor, ToolRegistry
 from ..logging import get_logger, get_run_id, run_context
@@ -24,6 +25,12 @@ from .example_writer import ToolMatcherTrainingWriter
 from ..presentation import output
 
 _logger = get_logger("orchestrator")
+
+_SYNTHESIZER_SYSTEM_PROMPT = (
+    "You write the final answer to the user based only on the "
+    "completed step results below. Be concise and do not invent "
+    "information that isn't in the step results."
+)
 
 class Orchestrator:
     """
@@ -428,12 +435,9 @@ class Orchestrator:
                 )
 
                 messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "You must call one of the available tools. Try again."
-                        ),
-                    }
+                    user_message(
+                        "You must call one of the available tools. Try again."
+                    )
                 )
 
                 continue
@@ -492,14 +496,11 @@ class Orchestrator:
                 )
 
                 messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "That tool call was invalid: "
-                            f"{'; '.join(validation_errors)}. "
-                            "Call an appropriate tool again, correcting these issues."
-                        ),
-                    }
+                    user_message(
+                        "That tool call was invalid: "
+                        f"{'; '.join(validation_errors)}. "
+                        "Call an appropriate tool again, correcting these issues."
+                    )
                 )
 
                 continue
@@ -553,13 +554,10 @@ class Orchestrator:
                 )
 
                 messages.append(
-                    {
-                        "role": "user",
-                        "content": (
-                            "That tool call executed but failed: "
-                            f"{result.error_message}. Try a different approach."
-                        ),
-                    }
+                    user_message(
+                        "That tool call executed but failed: "
+                        f"{result.error_message}. Try a different approach."
+                    )
                 )
 
                 continue
@@ -654,34 +652,23 @@ class Orchestrator:
             )
 
         messages = [
-            {
-                "role": "system",
-                "content": (
-                    "You write the final answer to the user based "
-                    "only on the completed step results below. Be "
-                    "concise and do not invent information that "
-                    "isn't in the step results."
-                ),
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"User request: {prompt}\n\n"
-                    "Completed steps:\n" + "\n".join(step_summaries)
-                ),
-            },
+            user_message(
+                f"User request: {prompt}\n\n"
+                "Completed steps:\n" + "\n".join(step_summaries)
+            ),
         ]
 
         output.verbosity(2,
             f"Synthesizing from {len(step_summaries)} step result(s)."
         )
         output.verbosity(3,
-            f"Synthesis prompt: {messages[1]['content']}"
+            f"Synthesis prompt: {messages[-1]['content']}"
         )
 
         response = self.synthesizer_client.chat(
             messages=messages,
-            tools=[],
+            tools=(),
+            system=_SYNTHESIZER_SYSTEM_PROMPT,
         )
 
         output.verbosity(3,

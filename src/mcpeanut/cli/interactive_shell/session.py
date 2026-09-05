@@ -1,6 +1,6 @@
 from .command_handler import CommandHandler
 from .agent_runner import AgentRunner
-from .commands import COMMAND_REGISTRY
+from .commands import COMMAND_REGISTRY, CommandResult
 from mcpeanut.presentation import output
 from ...logging import get_logger
 
@@ -55,9 +55,10 @@ class InteractiveSession:
 
                 _logger.info(*result.to_log())
 
+                self._apply_state(result)
+                self._render_message(result)
+
                 if result.break_loop:
-                    status_type = output.success if result.handled else output.error
-                    status_type(result.message[0] if result.message else "Exiting interactive mode.")
                     break
 
                 if not result.pass_to_agent:
@@ -77,3 +78,61 @@ class InteractiveSession:
                 output.error("Operation interrupted.")
             except Exception as exc:
                 output.error(str(exc))
+
+    def _apply_state(self, result: CommandResult) -> None:
+        """
+        Act on state a command asked the session to apply on its
+        behalf.
+
+        A command function only receives a CommandInput — it has no
+        reference to the AgentRunner it's running inside, so it has
+        no way to act on the agent itself (e.g. switching models).
+        `state` is how it asks the session to do that instead.
+        """
+
+        requested_model = result.state.get("model")
+
+        if not requested_model:
+            return
+
+        try:
+            self.agent.switch_model(requested_model)
+            output.success(f"Switched to model: {requested_model}")
+
+        except Exception as exc:
+            _logger.warning(
+                "Model switch failed.",
+                extra={
+                    "event": "model_switch_failed",
+                    "requested_model": requested_model,
+                    "error": str(exc),
+                },
+            )
+            output.error(str(exc))
+
+    def _render_message(self, result: CommandResult) -> None:
+        """
+        Show a command's message to the user.
+
+        Several commands (/tools, /help, /clear) print their own
+        output directly and return no message at all, so this is
+        safe to call unconditionally. Commands that only set
+        `message` (unknown command, invalid syntax, /feedback's
+        outcome, ...) previously had it silently discarded here
+        unless the command also happened to end the session.
+        """
+
+        if not result.message:
+            if result.break_loop:
+                output.success("Exiting interactive mode.")
+            return
+
+        if result.error is not None:
+            status_type = output.error
+        elif result.break_loop:
+            status_type = output.success
+        else:
+            status_type = output.status
+
+        for line in result.message:
+            status_type(line)

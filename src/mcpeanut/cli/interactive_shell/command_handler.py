@@ -1,3 +1,4 @@
+import difflib
 import shlex
 
 from mcpeanut.agent import ToolRegistry
@@ -67,11 +68,25 @@ class CommandHandler:
             raise
 
         if cmd_spec is None:
+
+            message = [f"Unknown command: {command_name}"]
+
+            known_names = [
+                name
+                for command in COMMAND_REGISTRY
+                for name in command.all_names()
+            ]
+            suggestions = difflib.get_close_matches(
+                command_name, known_names, n=3
+            )
+
+            if suggestions:
+                message.append("Did you mean: " + ", ".join(suggestions) + "?")
+
             return CommandResult(
                 handled=True,
-                message=[
-                    f"Unknown command: {command_name}"
-                ],
+                error=ValueError(message[0]),
+                message=message,
             )
 
         args = parts[1:]

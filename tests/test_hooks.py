@@ -73,23 +73,39 @@ def test_an_unregistered_hook_still_releases_the_recursion_guard(engine):
 def test_engine_state_is_per_thread(engine):
     """Regression lock: `_local` was a plain object, so the
     recursion depth counters and listener stack were shared by
-    every thread despite the name."""
+    every thread despite the name.
 
-    register(engine)
-    engine.fire(HookRequest(hook_name="h"))
+    Checked by writing a distinct marker per thread and holding
+    every thread alive at a barrier while each reads back what it
+    can see. Comparing id() instead would be unsound: once a
+    thread ends its locals are freed and CPython readily reuses
+    the address for the next thread's dict.
+    """
 
-    ids = []
+    thread_count = 3
+    barrier = threading.Barrier(thread_count)
+    seen = {}
 
-    def worker():
+    def worker(index):
         engine._ensure_local()
-        ids.append(id(engine._local.hook_depth))
+        engine._local.hook_depth[f"thread-{index}"] = index
 
-    threads = [threading.Thread(target=worker) for _ in range(3)]
+        # Every thread has now written; nothing has exited, so all
+        # the thread-local slices are alive at the same time.
+        barrier.wait(timeout=5)
+
+        seen[index] = set(engine._local.hook_depth)
+
+    threads = [
+        threading.Thread(target=worker, args=(i,))
+        for i in range(thread_count)
+    ]
     [t.start() for t in threads]
     [t.join() for t in threads]
 
-    assert len(set(ids)) == len(ids), "threads shared one hook_depth dict"
-    assert id(engine._local.hook_depth) not in ids
+    assert seen == {
+        index: {f"thread-{index}"} for index in range(thread_count)
+    }, "one thread saw another thread's hook_depth entries"
 
 
 def test_concurrent_fires_do_not_inflate_each_others_depth(engine):

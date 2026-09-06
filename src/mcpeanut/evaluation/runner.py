@@ -139,11 +139,31 @@ def run_eval(
     than raised, so one flaky request doesn't discard the whole run.
     """
 
+    _logger.info(
+        "Starting evaluation.",
+        extra={
+            "event": "evaluation_started",
+            "model": provider.model,
+            "case_count": len(cases),
+        },
+    )
+
     outcomes: list[CaseOutcome] = []
 
     for case in cases:
-        outcomes.append(
-            _run_case(provider, case, system_prompt=system_prompt)
+
+        outcome = _run_case(provider, case, system_prompt=system_prompt)
+        outcomes.append(outcome)
+
+        _logger.debug(
+            "Scored one eval case.",
+            extra={
+                "event": "evaluation_case_scored",
+                "case": case.label,
+                "tool_correct": outcome.tool_correct,
+                "exact_match": outcome.exact_match,
+                "error": outcome.error,
+            },
         )
 
     report = EvalReport(model=provider.model, outcomes=tuple(outcomes))

@@ -56,6 +56,7 @@ class LoggingConfig:
 
 
 _VALID_LOG_LEVELS = {
+    "TRACE",
     "DEBUG",
     "INFO",
     "WARNING",

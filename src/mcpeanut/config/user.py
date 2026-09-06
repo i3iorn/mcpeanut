@@ -9,6 +9,10 @@ from typing import Any
 
 import yaml
 
+from ..logging import get_logger
+
+_logger = get_logger("config.user")
+
 # ============================================================
 # Persistent user settings
 # ============================================================
@@ -224,6 +228,11 @@ def set_user_setting(cli_key: str, value: str) -> None:
 
     _write_user_settings(settings)
 
+    _logger.info(
+        "Persisted a user setting.",
+        extra={"event": "user_setting_set", "key": cli_key},
+    )
+
 
 def unset_user_setting(cli_key: str) -> bool:
     """Remove one persisted option. Returns False if it wasn't set."""
@@ -238,6 +247,11 @@ def unset_user_setting(cli_key: str) -> bool:
     del settings[option.yaml_key]
 
     _write_user_settings(settings)
+
+    _logger.info(
+        "Removed a persisted user setting.",
+        extra={"event": "user_setting_unset", "key": cli_key},
+    )
 
     return True
 
@@ -258,6 +272,16 @@ def _write_user_settings(settings: dict[str, Any]) -> None:
         )
 
     except OSError as exc:
+
+        _logger.error(
+            "Unable to write user settings.",
+            extra={
+                "event": "user_settings_write_failed",
+                "path": str(path),
+                "error": str(exc),
+            },
+        )
+
         raise RuntimeError(
             f"Unable to write user settings to '{path}': {exc}"
         ) from exc

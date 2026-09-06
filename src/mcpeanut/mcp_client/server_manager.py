@@ -70,6 +70,14 @@ class MCPServerManager:
     def start(self) -> None:
         """Start every configured server and perform its handshake."""
 
+        _logger.info(
+            "Starting MCP servers.",
+            extra={
+                "event": "mcp_servers_starting",
+                "server_names": self.server_names,
+            },
+        )
+
         for name, client in self._clients.items():
 
             try:
@@ -85,6 +93,11 @@ class MCPServerManager:
                 raise RuntimeError(
                     f"Failed to call MCP server '{name}': {exc}"
                 ) from exc
+
+            _logger.debug(
+                "MCP server started.",
+                extra={"event": "mcp_server_started", "server_name": name},
+            )
 
     def close(self, *, verbose: bool = True) -> None:
         """Stop every configured server, best-effort."""
@@ -159,6 +172,15 @@ class MCPServerManager:
                     }
 
                 aggregated.append(raw_tool)
+
+        _logger.info(
+            "Listed tools from all MCP servers.",
+            extra={
+                "event": "mcp_tools_listed",
+                "tool_count": len(aggregated),
+                "server_names": self.server_names,
+            },
+        )
 
         return aggregated
 

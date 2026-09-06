@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from mcpeanut.utils import CanBeLogged
 
@@ -12,4 +13,4 @@ class CommandResult(CanBeLogged):
     message: list[str] = field(default_factory=list)
     break_loop: bool = False
     pass_to_agent: bool = False
-    state: dict[str, str | int | float | bool] = field(default_factory=dict)
+    state: dict[str, Any] = field(default_factory=dict)

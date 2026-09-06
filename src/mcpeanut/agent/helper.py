@@ -4,13 +4,13 @@ from .agent import Agent
 from .config import AgentConfig
 from .providers import ModelSettings, create_provider
 from .tools import ToolRegistry
-from ..mcp_client import MCPToolCaller
+from ..mcp_client.server_manager import MCPServerManager
 
 
 def run_agent(
     model: str,
     prompt: str,
-    mcp: MCPToolCaller,
+    mcp: MCPServerManager,
     tools: ToolRegistry,
     max_iterations: int,
     context_length: int,

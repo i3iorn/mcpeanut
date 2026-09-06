@@ -1,5 +1,6 @@
 import datetime
 
+from mcpeanut.config import load_server_configs
 from mcpeanut.feedback import FeedbackRecord, Rating
 from mcpeanut.presentation import output
 from ._command import InteractiveCommand
@@ -266,4 +267,24 @@ help_command = InteractiveCommand(
     description="Show this help message.",
     aliases=("h", "?"),
     command=help_fn,
+)
+
+
+# ----------------------------------------------------------------------
+# /reload
+# ----------------------------------------------------------------------
+
+def reload_fn(command_input: CommandInput) -> CommandResult:
+    from ...base import RESOLVED_SERVER_FILE
+
+    return CommandResult(
+        handled=True,
+        state={"server_configs": load_server_configs(RESOLVED_SERVER_FILE)}
+    )
+
+resolve_command = InteractiveCommand(
+    name="/reload",
+    description="Reload the server configuration.",
+    aliases=(),
+    command=reload_fn,
 )

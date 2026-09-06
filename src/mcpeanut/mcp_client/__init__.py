@@ -1,7 +1,7 @@
 __all__ = [
     "MCPToolResult",
-    "MCPToolCaller"
+    "MCPServerManager"
 ]
 
 from .tool_result import MCPToolResult
-from .tool_caller import MCPToolCaller
+from .server_manager import MCPServerManager

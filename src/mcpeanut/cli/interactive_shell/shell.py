@@ -4,14 +4,14 @@ from .command_handler import CommandHandler
 from .ntfy import NtfyIO
 from .session import InteractiveSession
 from mcpeanut.feedback import FeedbackSink
-from mcpeanut.mcp_client import MCPToolCaller
 from mcpeanut.orchestration import Orchestrator
 from mcpeanut.presentation import output
+from ...mcp_client.server_manager import MCPServerManager
 
 
 def interactive_shell(
     model: str,
-    mcp: MCPToolCaller,
+    mcp: MCPServerManager,
     tools: ToolRegistry,
     max_iterations: int,
     context_length: int,

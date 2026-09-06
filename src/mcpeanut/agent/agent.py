@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from mcpeanut.logging import get_logger
-from mcpeanut.mcp_client import MCPToolCaller
 from mcpeanut.presentation import output
 from mcpeanut.presentation.spinner import Spinner
 from .tools import ToolRegistry, ToolExecutor
@@ -10,6 +9,7 @@ from .config import AgentConfig
 from .conversation import Conversation
 from .tool_runner import ToolRunner
 from .runtime_context import runtime_context
+from ..mcp_client.server_manager import MCPServerManager
 
 _logger = get_logger("agent-runner")
 
@@ -25,7 +25,7 @@ class Agent:
         self,
         provider: ProviderClient,
         tools: ToolRegistry,
-        mcp: MCPToolCaller,
+        mcp: MCPServerManager,
         config: AgentConfig | None = None,
     ) -> None:
 

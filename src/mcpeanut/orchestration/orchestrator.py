@@ -3,7 +3,6 @@ from __future__ import annotations
 from ..agent.providers import ModelSettings, create_provider
 from ..agent.tools import ToolExecutor, ToolRegistry
 from ..logging import get_logger, get_run_id, run_context
-from ..mcp_client.tool_caller import MCPToolCaller
 from ..config import DEFAULT_PROVIDER, OrchestrationConfig
 from .context import RunContext
 from .models import (
@@ -19,6 +18,7 @@ from .synthesizer import Synthesizer
 from .tool_matcher import ToolMatcher
 from .parallel import run_parallel
 from .example_writer import ToolMatcherTrainingWriter
+from ..mcp_client.server_manager import MCPServerManager
 from ..presentation import output
 
 _logger = get_logger("orchestrator")
@@ -35,7 +35,7 @@ class Orchestrator:
         self,
         *,
         default_model: str,
-        mcp: MCPToolCaller,
+        mcp: MCPServerManager,
         tools: ToolRegistry,
         config: OrchestrationConfig,
         provider: str = DEFAULT_PROVIDER,

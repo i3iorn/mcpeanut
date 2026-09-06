@@ -115,9 +115,9 @@ def main() -> int:
         parser,
     )
 
-    mcp = MCPServerManager(
-        server_configs
-    )
+    mcp = MCPServerManager()
+
+    mcp.load_servers(server_configs)
 
     try:
 

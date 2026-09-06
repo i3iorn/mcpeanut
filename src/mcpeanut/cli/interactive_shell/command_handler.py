@@ -173,7 +173,7 @@ class CommandHandler:
                 "event": "command_handler_matched",
                 "prompt": prompt,
                 "command": cmd_spec.name,
-                "args": args,
+                "command_args": args,
             },
         )
 

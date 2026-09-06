@@ -24,11 +24,10 @@ class _ToolOwner:
 class MCPServerManager:
     """Starts, stops, and routes tool calls across multiple MCP servers."""
 
-    def __init__(
-        self,
-        configs: list[ServerConfig],
-    ) -> None:
+    def __init__(self) -> None:
+        self._tool_owners: dict[str, _ToolOwner] = {}
 
+    def load_servers(self, configs: list[ServerConfig]):
         if not configs:
             raise ValueError(
                 "At least one MCP server must be configured."
@@ -52,8 +51,6 @@ class MCPServerManager:
             config.name: MCPClient.from_config(config)
             for config in configs
         }
-
-        self._tool_owners: dict[str, _ToolOwner] = {}
 
     # --------------------------------------------------------
     # Introspection

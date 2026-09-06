@@ -180,23 +180,25 @@ class InteractiveSession:
 
         requested_model = result.state.get("model")
 
-        if not requested_model:
-            return
+        if requested_model is not None:
+            try:
+                self.agent.switch_model(requested_model)
+                output.success(f"Switched to model: {requested_model}")
 
-        try:
-            self.agent.switch_model(requested_model)
-            output.success(f"Switched to model: {requested_model}")
+            except Exception as exc:
+                _logger.warning(
+                    "Model switch failed.",
+                    extra={
+                        "event": "model_switch_failed",
+                        "requested_model": requested_model,
+                        "error": str(exc),
+                    },
+                )
+                output.error(str(exc))
 
-        except Exception as exc:
-            _logger.warning(
-                "Model switch failed.",
-                extra={
-                    "event": "model_switch_failed",
-                    "requested_model": requested_model,
-                    "error": str(exc),
-                },
-            )
-            output.error(str(exc))
+        server_configs = result.state.get("reload_servers")
+        if server_configs is not None:
+            self.agent.mcp.load_servers(server_configs)
 
     def _render_message(self, result: CommandResult) -> None:
         """

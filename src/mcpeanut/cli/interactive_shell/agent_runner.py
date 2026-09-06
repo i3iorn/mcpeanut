@@ -2,7 +2,7 @@ from mcpeanut.agent import Agent, ToolRegistry
 from mcpeanut.agent.config import AgentConfig
 from mcpeanut.agent.providers import ModelSettings, create_provider
 from mcpeanut.logging import get_logger
-from mcpeanut.mcp_client import MCPToolCaller
+from mcpeanut.mcp_client.server_manager import MCPServerManager
 from mcpeanut.orchestration import Orchestrator
 
 _logger = get_logger("interactive_shell.agent_runner")
@@ -12,7 +12,7 @@ class AgentRunner:
     def __init__(
         self,
         model: str,
-        mcp: MCPToolCaller,
+        mcp: MCPServerManager,
         tools: ToolRegistry,
         max_iterations: int,
         context_length: int,

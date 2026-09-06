@@ -3,11 +3,12 @@ from __future__ import annotations
 import dataclasses
 
 from mcpeanut.config import MAX_TOOL_RESULT_CHARS
-from mcpeanut.mcp_client import MCPToolCaller, MCPToolResult
+from mcpeanut.mcp_client import MCPToolResult
 
 from .call import ToolCall
 from .registry import ToolRegistry
 from mcpeanut.logging import get_logger
+from ...mcp_client.server_manager import MCPServerManager
 
 _logger = get_logger("agent.executor")
 
@@ -17,7 +18,7 @@ class ToolExecutor:
 
     def __init__(
         self,
-        mcp: MCPToolCaller,
+        mcp: MCPServerManager,
         registry: ToolRegistry,
         max_result_chars: int = MAX_TOOL_RESULT_CHARS,
     ) -> None:

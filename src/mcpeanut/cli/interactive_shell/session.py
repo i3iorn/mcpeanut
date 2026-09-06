@@ -197,8 +197,27 @@ class InteractiveSession:
                 output.error(str(exc))
 
         server_configs = result.state.get("reload_servers")
+
         if server_configs is not None:
-            self.agent.mcp.load_servers(server_configs)
+            # reload_fn already reports success via `result.message`
+            # (it knows the source file path; this method doesn't) —
+            # only a failure here needs its own report, since that's
+            # a second failure mode reload_fn's own try/except can't
+            # see: the file parsed fine, but applying the configs to
+            # the live MCPServerManager raised (e.g. duplicate names).
+            try:
+                self.agent.mcp.load_servers(server_configs)
+
+            except Exception as exc:
+                _logger.warning(
+                    "Server reload failed.",
+                    extra={
+                        "event": "server_reload_failed",
+                        "server_count": len(server_configs),
+                        "error": str(exc),
+                    },
+                )
+                output.error(str(exc))
 
     def _render_message(self, result: CommandResult) -> None:
         """

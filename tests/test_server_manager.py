@@ -51,19 +51,21 @@ def patched_manager(monkeypatch, clients: dict[str, FakeClient]) -> MCPServerMan
     monkeypatch.setattr(MCPClient, "from_config", staticmethod(fake_from_config))
 
     configs = [server_config(name) for name in clients]
-    return MCPServerManager(configs)
+    manager = MCPServerManager()
+    manager.load_servers(configs)
+    return manager
 
 
 def test_at_least_one_server_is_required():
 
     with pytest.raises(ValueError, match="At least one"):
-        MCPServerManager([])
+        MCPServerManager().load_servers([])
 
 
 def test_duplicate_server_names_are_rejected():
 
     with pytest.raises(ValueError, match="Duplicate MCP server names"):
-        MCPServerManager([server_config("a"), server_config("a")])
+        MCPServerManager().load_servers([server_config("a"), server_config("a")])
 
 
 def test_list_tools_merges_tools_from_every_server(monkeypatch):

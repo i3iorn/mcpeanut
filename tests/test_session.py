@@ -6,6 +6,20 @@ from mcpeanut.cli.interactive_shell.commands import CommandResult
 from mcpeanut.cli.interactive_shell.session import InteractiveSession
 
 
+class FakeMcp:
+    """A minimal stand-in for MCPServerManager: just the load_servers()
+    surface _apply_state's /reload handling calls."""
+
+    def __init__(self):
+        self.load_calls: list[list] = []
+        self.raise_on_load: Exception | None = None
+
+    def load_servers(self, configs: list) -> None:
+        self.load_calls.append(configs)
+        if self.raise_on_load is not None:
+            raise self.raise_on_load
+
+
 class FakeAgentRunner:
     """A minimal stand-in for AgentRunner: just enough surface for
     InteractiveSession's own logic, none of the real provider/tool
@@ -18,6 +32,7 @@ class FakeAgentRunner:
         self.switch_calls: list[str] = []
         self.raise_on_switch: Exception | None = None
         self.raise_on_run: Exception | None = None
+        self.mcp = FakeMcp()
 
     def switch_model(self, new_model: str) -> None:
         self.switch_calls.append(new_model)
@@ -79,6 +94,42 @@ def test_apply_state_does_nothing_without_a_model_key():
     session._apply_state(CommandResult(handled=True))
 
     assert agent.switch_calls == []
+
+
+def test_apply_state_reloads_servers_on_reload_servers_key():
+    """Regression lock: /reload's command function originally put
+    the loaded configs under state["server_configs"], but this
+    method read state["reload_servers"] — a key mismatch that made
+    /reload a silent no-op, never actually calling load_servers()
+    on the live MCPServerManager."""
+
+    session, agent = build_session()
+    configs = ["fake-config-a", "fake-config-b"]
+
+    session._apply_state(CommandResult(handled=True, state={"reload_servers": configs}))
+
+    assert agent.mcp.load_calls == [configs]
+
+
+def test_apply_state_reports_a_failed_reload_without_raising(capsys):
+
+    session, agent = build_session()
+    agent.mcp.raise_on_load = ValueError("duplicate server name")
+
+    session._apply_state(
+        CommandResult(handled=True, state={"reload_servers": ["fake-config"]})
+    )
+
+    assert "duplicate server name" in capsys.readouterr().err
+
+
+def test_apply_state_does_nothing_without_a_reload_servers_key():
+
+    session, agent = build_session()
+
+    session._apply_state(CommandResult(handled=True))
+
+    assert agent.mcp.load_calls == []
 
 
 def test_render_message_is_never_silently_dropped(capsys):

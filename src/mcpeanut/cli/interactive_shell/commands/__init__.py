@@ -17,6 +17,7 @@ from ._commands import (
     help_command,
     model_command,
     quit_command,
+    reload_command,
     tools_command,
 )
 
@@ -31,5 +32,6 @@ __all__ = [
     "help_command",
     "model_command",
     "quit_command",
+    "reload_command",
     "tools_command",
 ]

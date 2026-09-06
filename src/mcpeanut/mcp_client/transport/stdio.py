@@ -179,6 +179,21 @@ class StdioTransport:
                 if not line:
                     continue
 
+                # TRACE, not DEBUG: this fires once per line for
+                # the process's whole lifetime — potentially many
+                # times a second during a busy orchestration run —
+                # so even DEBUG would flood the log. Enable
+                # --log-level TRACE only when tracing the raw
+                # wire traffic itself is what you need.
+                _logger.trace(
+                    "Read line from MCP server stdout.",
+                    extra={
+                        "event": "stdio_transport_line_read",
+                        "command": self.command,
+                        "line": line,
+                    },
+                )
+
                 try:
                     response = json.loads(line)
                 except json.JSONDecodeError:

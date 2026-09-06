@@ -173,6 +173,9 @@ CLI flags override the config per run. `mcpeanut --help` lists them all.
   detail, raw model output). `--silent` suppresses everything but the final answer.
 - Structured JSONL logs are written to `logs/mcpeanut.jsonl` regardless of terminal
   verbosity, with secrets redacted. `--log-level DEBUG` captures every JSON-RPC exchange.
+  `--log-level TRACE` goes one level further, for the handful of genuinely high-frequency
+  spots (e.g. every line read from an MCP server's stdout) that DEBUG deliberately omits —
+  use it only when you need that much detail, since it can be noisy on a busy run.
 
 ## How it fits together
 

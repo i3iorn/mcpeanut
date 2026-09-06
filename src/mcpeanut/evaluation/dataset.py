@@ -6,6 +6,9 @@ from pathlib import Path
 from typing import Any
 
 from ..agent.tools import ToolDefinition
+from ..logging import get_logger
+
+_logger = get_logger("evaluation.dataset")
 
 # ============================================================
 # Tool-matching eval cases
@@ -72,6 +75,16 @@ def load_eval_cases(
     try:
         raw_text = file_path.read_text(encoding="utf-8")
     except OSError as exc:
+
+        _logger.error(
+            "Unable to read eval dataset.",
+            extra={
+                "event": "eval_dataset_read_failed",
+                "path": str(file_path),
+                "error": str(exc),
+            },
+        )
+
         raise EvalDatasetError(
             f"Unable to read eval dataset '{file_path}': {exc}"
         ) from exc
@@ -88,6 +101,15 @@ def load_eval_cases(
         try:
             case = _case_from_row(json.loads(line), line_number)
         except (json.JSONDecodeError, ValueError, KeyError, TypeError) as exc:
+            _logger.debug(
+                "Skipping unparsable eval dataset row.",
+                extra={
+                    "event": "eval_dataset_row_skipped",
+                    "path": str(file_path),
+                    "line_number": line_number,
+                    "error": str(exc),
+                },
+            )
             state.skipped.append((line_number, str(exc)))
             continue
 
@@ -95,6 +117,16 @@ def load_eval_cases(
 
         if limit is not None and len(state.cases) >= limit:
             break
+
+    _logger.info(
+        "Loaded eval dataset.",
+        extra={
+            "event": "eval_dataset_loaded",
+            "path": str(file_path),
+            "case_count": len(state.cases),
+            "skipped_count": len(state.skipped),
+        },
+    )
 
     return state.cases, state.skipped
 

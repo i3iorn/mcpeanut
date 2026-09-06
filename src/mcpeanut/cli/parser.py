@@ -72,11 +72,14 @@ def _add_logging_arguments(
 
     group.add_argument(
         "--log-level",
-        choices=["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
+        choices=["TRACE", "DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"],
         default=_DEFAULT_LOGGING.log_level,
         help=(
             "Minimum level written to the log file. Use DEBUG to "
-            "capture full tracebacks for every handled exception "
+            "capture full tracebacks for every handled exception; "
+            "TRACE additionally captures a handful of very "
+            "high-frequency spots (e.g. every line read from an "
+            "MCP server's stdout) that DEBUG deliberately omits "
             f"(default: {_DEFAULT_LOGGING.log_level})."
         ),
     )

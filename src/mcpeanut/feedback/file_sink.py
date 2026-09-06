@@ -3,6 +3,9 @@ from pathlib import Path
 
 from .record import FeedbackRecord
 from .sink import FeedbackSink
+from ..logging import get_logger
+
+_logger = get_logger("feedback.file_sink")
 
 
 class FileFeedbackSink(FeedbackSink):
@@ -14,3 +17,12 @@ class FileFeedbackSink(FeedbackSink):
         # a nested dataclass and `timestamp` is a datetime.
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record.to_dict(), ensure_ascii=False) + "\n")
+
+        _logger.info(
+            "Feedback recorded.",
+            extra={
+                "event": "feedback_submitted",
+                "path": str(self.path),
+                "rating": record.rating.value,
+            },
+        )

@@ -6,6 +6,10 @@ from typing import Any
 
 import yaml
 
+from ..logging import get_logger
+
+_logger = get_logger("config.loader")
+
 CONFIG_FILE_NAME = "mcpeanut.yaml"
 
 CONFIG_DIR_ENV_VAR = "MCPEANUT_CONFIG_DIR"
@@ -46,6 +50,14 @@ def resolve_config_dir() -> Path:
     env_value = os.environ.get(CONFIG_DIR_ENV_VAR)
 
     if env_value:
+        _logger.debug(
+            "Using %s override for the config directory.",
+            CONFIG_DIR_ENV_VAR,
+            extra={
+                "event": "config_dir_override",
+                "config_dir": env_value,
+            },
+        )
         return Path(env_value)
 
     return _packaged_config_dir()
@@ -60,6 +72,16 @@ def load_raw_config() -> dict[str, Any]:
     try:
         raw_text = config_path.read_text(encoding="utf-8")
     except OSError as exc:
+
+        _logger.error(
+            "Unable to read mcpeanut.yaml.",
+            extra={
+                "event": "config_load_failed",
+                "config_path": str(config_path),
+                "error": str(exc),
+            },
+        )
+
         raise RuntimeError(
             f"Unable to read mcpeanut configuration at "
             f"'{config_path}': {exc}. Set the "
@@ -70,6 +92,16 @@ def load_raw_config() -> dict[str, Any]:
     try:
         data = yaml.safe_load(raw_text)
     except yaml.YAMLError as exc:
+
+        _logger.error(
+            "mcpeanut.yaml is not valid YAML.",
+            extra={
+                "event": "config_parse_failed",
+                "config_path": str(config_path),
+                "error": str(exc),
+            },
+        )
+
         raise RuntimeError(
             f"'{config_path}' is not valid YAML: {exc}"
         ) from exc
@@ -79,6 +111,15 @@ def load_raw_config() -> dict[str, Any]:
             f"'{config_path}' must contain a YAML mapping at the "
             "top level."
         )
+
+    _logger.debug(
+        "Loaded mcpeanut.yaml.",
+        extra={
+            "event": "config_loaded",
+            "config_path": str(config_path),
+            "top_level_sections": sorted(data),
+        },
+    )
 
     return data
 

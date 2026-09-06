@@ -3,6 +3,9 @@ from __future__ import annotations
 from typing import Any, Iterator
 
 from .definition import ToolDefinition
+from ...logging import get_logger
+
+_logger = get_logger("agent.tools.registry")
 
 
 class ToolRegistry:
@@ -27,6 +30,7 @@ class ToolRegistry:
         """Create a registry from MCP tool definitions."""
 
         registry = cls()
+        skipped = 0
 
         for raw_tool in mcp_tools:
 
@@ -35,9 +39,20 @@ class ToolRegistry:
             )
 
             if tool is None:
+                skipped += 1
                 continue
 
             registry.register(tool)
+
+        _logger.info(
+            "Built tool registry from MCP tool definitions.",
+            extra={
+                "event": "tool_registry_built_from_mcp",
+                "tool_count": len(registry),
+                "tool_names": sorted(registry._tools),
+                "skipped_count": skipped,
+            },
+        )
 
         return registry
 
@@ -46,6 +61,15 @@ class ToolRegistry:
         tool: ToolDefinition,
     ) -> None:
         """Register a tool."""
+
+        if tool.name in self._tools:
+            _logger.debug(
+                "Overwriting an already-registered tool.",
+                extra={
+                    "event": "tool_registry_overwrite",
+                    "tool_name": tool.name,
+                },
+            )
 
         self._tools[tool.name] = tool
 

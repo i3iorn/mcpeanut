@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from .models import PlanStep, StepResult
+from ..logging import get_logger
+
+_logger = get_logger("orchestration.context")
 
 # ============================================================
 # Context passing between steps (Part 2.5)
@@ -35,6 +38,17 @@ class RunContext:
         self._results: dict[tuple[int, str], StepResult] = {}
 
     def record(self, result: StepResult, *, generation: int = 0) -> None:
+
+        _logger.debug(
+            "Recording step result.",
+            extra={
+                "event": "run_context_record",
+                "step_id": result.step.step_id,
+                "generation": generation,
+                "success": result.success,
+            },
+        )
+
         self._results[(generation, result.step.step_id)] = result
 
     def is_complete(self, step_id: str, *, generation: int = 0) -> bool:

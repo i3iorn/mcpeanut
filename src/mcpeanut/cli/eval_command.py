@@ -11,7 +11,10 @@ from ..config import (
 )
 from ..evaluation import load_eval_cases, run_eval
 from ..evaluation.dataset import EvalDatasetError
+from ..logging import get_logger
 from ..orchestration.tool_matcher import tool_matcher_system_prompt
+
+_logger = get_logger("cli.eval_command")
 
 # ============================================================
 # `mcpeanut eval <dataset.jsonl>`
@@ -93,6 +96,17 @@ def run_eval_command(argv: list[str]) -> int:
 
     parser = build_eval_parser()
     args = parser.parse_args(argv)
+
+    _logger.info(
+        "eval command started.",
+        extra={
+            "event": "eval_command_started",
+            "dataset": args.dataset,
+            "provider": args.provider,
+            "model": args.model,
+            "limit": args.limit,
+        },
+    )
 
     if args.provider.strip().lower() not in available_providers():
         parser.error(

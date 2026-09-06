@@ -6,7 +6,10 @@ from pathlib import Path
 
 from ..agent.messages import ConversationMessage, NeutralToolCall
 from ..agent.tools import ToolDefinition
+from ..logging import get_logger
 from .models import PlanStep
+
+_logger = get_logger("orchestration.example_writer")
 
 
 class ToolMatcherTrainingWriter:
@@ -45,6 +48,14 @@ class ToolMatcherTrainingWriter:
         """
 
         if response is None:
+            _logger.debug(
+                "Skipping training example: no tool call proposed.",
+                extra={
+                    "event": "training_example_skipped",
+                    "step": step.description,
+                    "attempt": attempt,
+                },
+            )
             return
 
         # `messages` already has the matcher's reply appended by
@@ -57,6 +68,14 @@ class ToolMatcherTrainingWriter:
         user_messages = [m for m in messages if m["role"] == "user"]
 
         if not user_messages:
+            _logger.warning(
+                "Skipping training example: no user message found.",
+                extra={
+                    "event": "training_example_skipped_no_user_message",
+                    "step": step.description,
+                    "attempt": attempt,
+                },
+            )
             return
 
         example = {
@@ -95,3 +114,13 @@ class ToolMatcherTrainingWriter:
                 )
             )
             f.write("\n")
+
+        _logger.debug(
+            "Wrote a training example.",
+            extra={
+                "event": "training_example_written",
+                "path": str(self.path),
+                "step": step.description,
+                "tool": response.name,
+            },
+        )

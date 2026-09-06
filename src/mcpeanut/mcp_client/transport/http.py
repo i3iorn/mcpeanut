@@ -5,6 +5,10 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from mcpeanut.logging import get_logger
+
+_logger = get_logger("mcp_client.transport.http")
+
 
 class HttpTransport:
     """
@@ -65,11 +69,24 @@ class HttpTransport:
         if self._session_id is not None:
             headers["Mcp-Session-Id"] = self._session_id
 
+        method = message.get("method")
+
         request = urllib.request.Request(
             self.url,
             data=body,
             headers=headers,
             method="POST",
+        )
+
+        _logger.debug(
+            "Posting MCP message.",
+            extra={
+                "event": "http_transport_post",
+                "url": self.url,
+                "method": method,
+                "message_id": message.get("id"),
+                "expect_response": expect_response,
+            },
         )
 
         try:
@@ -82,7 +99,14 @@ class HttpTransport:
                     "Mcp-Session-Id"
                 )
 
-                if session_id:
+                if session_id and session_id != self._session_id:
+                    _logger.debug(
+                        "Adopted MCP session id.",
+                        extra={
+                            "event": "http_transport_session_id_set",
+                            "url": self.url,
+                        },
+                    )
                     self._session_id = session_id
 
                 if not expect_response:
@@ -107,12 +131,33 @@ class HttpTransport:
             except OSError:
                 raw_body = ""
 
+            _logger.warning(
+                "MCP server returned an HTTP error.",
+                extra={
+                    "event": "http_transport_http_error",
+                    "url": self.url,
+                    "method": method,
+                    "status": exc.code,
+                    "body": raw_body or exc.reason,
+                },
+            )
+
             raise RuntimeError(
                 f"MCP server returned HTTP {exc.code}: "
                 f"{raw_body or exc.reason}"
             ) from exc
 
         except urllib.error.URLError as exc:
+
+            _logger.warning(
+                "Unable to reach MCP server.",
+                extra={
+                    "event": "http_transport_unreachable",
+                    "url": self.url,
+                    "method": method,
+                    "error": str(exc.reason),
+                },
+            )
 
             raise RuntimeError(
                 f"Unable to reach MCP server at {self.url}: "

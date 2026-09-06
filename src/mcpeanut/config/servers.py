@@ -6,6 +6,9 @@ from pathlib import Path
 from typing import Any, Union
 
 from .runtime import MCP_TOOL_CALL_TIMEOUT
+from ..logging import get_logger
+
+_logger = get_logger("config.servers")
 
 # ============================================================
 # Server configuration
@@ -181,9 +184,24 @@ def load_server_configs(path: str | Path) -> list[ServerConfig]:
 
     file_path = Path(path)
 
+    _logger.debug(
+        "Loading servers file.",
+        extra={"event": "servers_file_load_started", "path": str(file_path)},
+    )
+
     try:
         raw_text = file_path.read_text(encoding="utf-8")
     except OSError as exc:
+
+        _logger.error(
+            "Unable to read servers file.",
+            extra={
+                "event": "servers_file_read_failed",
+                "path": str(file_path),
+                "error": str(exc),
+            },
+        )
+
         raise ValueError(
             f"Unable to read servers file '{file_path}': {exc}"
         ) from exc
@@ -191,6 +209,16 @@ def load_server_configs(path: str | Path) -> list[ServerConfig]:
     try:
         data = json.loads(raw_text)
     except json.JSONDecodeError as exc:
+
+        _logger.error(
+            "Servers file is not valid JSON.",
+            extra={
+                "event": "servers_file_parse_failed",
+                "path": str(file_path),
+                "error": str(exc),
+            },
+        )
+
         raise ValueError(
             f"Servers file '{file_path}' is not valid JSON: {exc}"
         ) from exc
@@ -208,10 +236,22 @@ def load_server_configs(path: str | Path) -> list[ServerConfig]:
             "'servers' array."
         )
 
-    return [
+    configs = [
         _server_config_from_dict(entry, source=file_path)
         for entry in raw_servers
     ]
+
+    _logger.info(
+        "Loaded servers file.",
+        extra={
+            "event": "servers_file_loaded",
+            "path": str(file_path),
+            "server_count": len(configs),
+            "server_names": [config.name for config in configs],
+        },
+    )
+
+    return configs
 
 
 def _server_config_from_dict(

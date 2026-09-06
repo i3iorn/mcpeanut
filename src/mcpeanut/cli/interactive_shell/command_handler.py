@@ -1,10 +1,29 @@
 import difflib
+import re
 import shlex
 
 from mcpeanut.agent import ToolRegistry
 from .commands import CommandResult, COMMAND_REGISTRY, CommandInput
 from mcpeanut.feedback import FeedbackSink
+from mcpeanut.logging import get_logger
 from mcpeanut.presentation import output
+
+_logger = get_logger("interactive_shell.command_handler")
+
+# A real command token is a single word: "/quit", "/model", "/q".
+# A leading slash alone is not enough to tell a command attempt
+# apart from ordinary text that happens to start with one — most
+# visibly an absolute file path ("/home/user/project/file.py has a
+# bug"), which is common input for a coding assistant and was
+# previously swallowed whole as an "Unknown command" instead of
+# ever reaching the agent. Anything with a second slash or a dot
+# right after the first token doesn't look like a command, so it
+# falls through to the agent instead.
+_COMMAND_TOKEN_RE = re.compile(r"^/[\w?][\w-]*$")
+
+
+def _looks_like_a_command(token: str) -> bool:
+    return bool(_COMMAND_TOKEN_RE.match(token))
 
 
 class CommandHandler:
@@ -30,9 +49,27 @@ class CommandHandler:
         max_output_tokens: int,
     ) -> CommandResult:
 
+        _logger.debug(
+            "Handling prompt.",
+            extra={
+                "event": "command_handler_prompt_received",
+                "prompt": prompt,
+            },
+        )
+
         try:
             parts = shlex.split(prompt)
         except ValueError as exc:
+
+            _logger.info(
+                "Prompt failed shell-syntax parsing; reporting as an error.",
+                extra={
+                    "event": "command_handler_syntax_error",
+                    "prompt": prompt,
+                    "error": str(exc),
+                },
+            )
+
             return CommandResult(
                 handled=True,
                 error=exc,
@@ -40,6 +77,10 @@ class CommandHandler:
             )
 
         if not parts:
+            _logger.debug(
+                "Empty prompt after parsing; passing to agent.",
+                extra={"event": "command_handler_empty_prompt"},
+            )
             return CommandResult(
                 handled=False,
                 pass_to_agent=True,
@@ -47,8 +88,22 @@ class CommandHandler:
 
         command_name = parts[0]
 
-        # Not a command. Let the agent handle it.
-        if not command_name.startswith("/"):
+        # Doesn't look like a command attempt at all (no leading
+        # slash, or a leading slash on something shaped like a
+        # path/fraction rather than a single command word). Let
+        # the agent handle it rather than risk hijacking an
+        # ordinary message.
+        if not _looks_like_a_command(command_name):
+
+            _logger.debug(
+                "First token does not look like a command; passing to agent.",
+                extra={
+                    "event": "command_handler_not_a_command",
+                    "prompt": prompt,
+                    "first_token": command_name,
+                },
+            )
+
             return CommandResult(
                 handled=False,
                 pass_to_agent=True,
@@ -65,6 +120,15 @@ class CommandHandler:
             )
         except AttributeError as exc:
             output.verbosity(1, str(exc))
+            _logger.warning(
+                "Unexpected AttributeError while matching a command.",
+                extra={
+                    "event": "command_handler_match_error",
+                    "prompt": prompt,
+                    "first_token": command_name,
+                    "error": str(exc),
+                },
+            )
             raise
 
         if cmd_spec is None:
@@ -83,6 +147,16 @@ class CommandHandler:
             if suggestions:
                 message.append("Did you mean: " + ", ".join(suggestions) + "?")
 
+            _logger.info(
+                "Unrecognized command.",
+                extra={
+                    "event": "command_handler_unknown_command",
+                    "prompt": prompt,
+                    "first_token": command_name,
+                    "suggestions": suggestions,
+                },
+            )
+
             return CommandResult(
                 handled=True,
                 error=ValueError(message[0]),
@@ -93,9 +167,30 @@ class CommandHandler:
 
         output.verbosity(3, str(cmd_spec))
 
+        _logger.debug(
+            "Matched a command; parsing its parameters.",
+            extra={
+                "event": "command_handler_matched",
+                "prompt": prompt,
+                "command": cmd_spec.name,
+                "args": args,
+            },
+        )
+
         try:
             parameters = cmd_spec.parse(args)
         except ValueError as exc:
+
+            _logger.info(
+                "Command parameter parsing failed.",
+                extra={
+                    "event": "command_handler_parse_error",
+                    "command": cmd_spec.name,
+                    "args": args,
+                    "error": str(exc),
+                },
+            )
+
             return CommandResult(
                 handled=True,
                 error=exc,
@@ -116,6 +211,15 @@ class CommandHandler:
             feedback_sink=self.feedback_sink,
             args=args,
             parameters=parameters,
+        )
+
+        _logger.info(
+            "Dispatching command.",
+            extra={
+                "event": "command_handler_dispatch",
+                "command": cmd_spec.name,
+                "parameters": parameters,
+            },
         )
 
         return cmd_spec.command(command_input)

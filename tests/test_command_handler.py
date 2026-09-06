@@ -75,3 +75,62 @@ def test_invalid_shell_syntax_is_reported_as_an_error():
 
     assert result.handled
     assert result.error is not None
+
+
+def test_a_slash_prefixed_alias_actually_invokes_the_command():
+    """Regression lock: aliases are stored without a leading slash
+    ("exit", "q", ...) but every command is invoked with one — so
+    "/exit" previously reported "Unknown command: /exit" instead of
+    quitting, and the bare form ("exit", with no slash) never even
+    reached command matching, since a prompt with no leading slash
+    is treated as ordinary text. Aliases were unreachable either
+    way."""
+
+    result = handle(build_handler(), "/exit")
+
+    assert result.handled
+    assert result.break_loop
+    assert result.error is None
+
+
+def test_a_slash_prefixed_single_letter_alias_also_works():
+
+    result = handle(build_handler(), "/q")
+
+    assert result.handled
+    assert result.break_loop
+
+
+def test_a_message_that_looks_like_an_absolute_path_is_passed_to_the_agent():
+    """Regression lock: any prompt whose first word started with
+    "/" was treated as a command attempt, even an ordinary message
+    that happens to reference a file path — a common shape of input
+    for a coding assistant. It was swallowed as "Unknown command"
+    and never reached the agent at all."""
+
+    result = handle(
+        build_handler(), "/home/user/project/file.py has a bug on line 12"
+    )
+
+    assert result.pass_to_agent
+    assert not result.handled
+
+
+def test_a_message_starting_with_a_short_path_is_still_passed_to_the_agent():
+
+    result = handle(build_handler(), "/etc/hosts looks wrong")
+
+    assert result.pass_to_agent
+    assert not result.handled
+
+
+def test_a_genuine_unknown_command_is_still_reported_as_such():
+    """The path heuristic must not swallow real typo'd commands —
+    only tokens shaped like a path (a second slash, or a dot right
+    after the leading slash) should be treated as ordinary text."""
+
+    result = handle(build_handler(), "/frobnicate")
+
+    assert result.handled
+    assert not result.pass_to_agent
+    assert "Unknown command: /frobnicate" in result.message[0]

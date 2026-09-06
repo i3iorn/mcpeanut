@@ -82,6 +82,14 @@ class InteractiveSession:
                 continue
 
             try:
+                _logger.debug(
+                    "Passing prompt to command handler.",
+                    extra={
+                        "event": "session_command_handler_call",
+                        "prompt": prompt,
+                    },
+                )
+
                 result = self.commands.handle(
                     prompt,
                     self.last_answer,
@@ -90,6 +98,17 @@ class InteractiveSession:
                 )
 
                 _logger.info(*result.to_log())
+
+                _logger.debug(
+                    "Command handler classified the prompt.",
+                    extra={
+                        "event": "session_command_handler_result",
+                        "prompt": prompt,
+                        "handled": result.handled,
+                        "pass_to_agent": result.pass_to_agent,
+                        "break_loop": result.break_loop,
+                    },
+                )
 
                 self._apply_state(result)
                 self._render_message(result)

@@ -40,6 +40,7 @@ class Orchestrator:
         config: OrchestrationConfig,
         provider: str = DEFAULT_PROVIDER,
         context_length: int | None = None,
+        max_output_tokens: int | None = None,
         training_examples_path: str | None = None,
     ) -> None:
 
@@ -54,7 +55,9 @@ class Orchestrator:
         )
 
         # All three stages run on the same provider; only the
-        # model and token budgets differ per role.
+        # model and token budgets differ per role. A CLI override
+        # (--context-length / --max-output-tokens) replaces the
+        # per-role default for every stage when given.
         planner_client = create_provider(
             provider,
             ModelSettings(
@@ -62,7 +65,10 @@ class Orchestrator:
                 context_length=(
                     context_length or config.planner_context_length
                 ),
-                max_output_tokens=config.planner_max_output_tokens,
+                max_output_tokens=(
+                    max_output_tokens
+                    or config.planner_max_output_tokens
+                ),
             ),
         )
 
@@ -73,7 +79,10 @@ class Orchestrator:
                 context_length=(
                     context_length or config.tool_matcher_context_length
                 ),
-                max_output_tokens=config.tool_matcher_max_output_tokens,
+                max_output_tokens=(
+                    max_output_tokens
+                    or config.tool_matcher_max_output_tokens
+                ),
             ),
         )
 
@@ -84,7 +93,10 @@ class Orchestrator:
                 context_length=(
                     context_length or config.synthesizer_context_length
                 ),
-                max_output_tokens=config.synthesizer_max_output_tokens,
+                max_output_tokens=(
+                    max_output_tokens
+                    or config.synthesizer_max_output_tokens
+                ),
             ),
         )
 

@@ -50,10 +50,26 @@ DEFAULT_REQUEST_TIMEOUT: float = float(
     _require(_LLM, "request_timeout", "llm")
 )
 
+_temperature = _require(_LLM, "temperature", "llm")
+if _temperature is not None:
+    DEFAULT_TEMPERATURE: float | None = float(_temperature)
+else:
+    DEFAULT_TEMPERATURE = None
+
+DEFAULT_RETRY_MAX_ATTEMPTS: int = _require(
+    _LLM, "retry_max_attempts", "llm"
+)
+DEFAULT_RETRY_BASE_DELAY: float = float(
+    _require(_LLM, "retry_base_delay", "llm")
+)
+
 CLI_COLUMNS: int = _require(_DISPLAY, "columns", "display")
 MIN_COLUMNS: int = _require(_DISPLAY, "min_columns", "display")
 DEFAULT_MAX_ITERATIONS: int = _require(
     _AGENT_LOOP, "max_iterations", "agent_loop"
+)
+DEFAULT_MAX_MESSAGES: int = _require(
+    _AGENT_LOOP, "max_messages", "agent_loop"
 )
 VERBOSITY: int = _require(_DISPLAY, "verbosity", "display")
 SHOW_SPINNER: bool = _require(_DISPLAY, "spinner", "display")

@@ -45,6 +45,22 @@ llm:
   # unknown name to --provider to see the available options.
   provider: ollama
 
+  # Sampling temperature passed to the provider. null leaves the
+  # provider's own default in place (Ollama's is 0.8); set a
+  # value between 0.0 and 2.0 to make every request (the default
+  # agent loop and every orchestration stage) use it.
+  # Lower temperatures give more consistent, lower-risk answers —
+  # a sensible default for small local models doing tool calling.
+  temperature: null
+
+  # Transient-failure retry policy for LLM requests. Ollama's
+  # HTTP endpoint returns 429/5xx and connection/timeout errors
+  # when it is overloaded or restarting; these are retried with
+  # exponential backoff (base_delay * 2^attempt) instead of
+  # failing the whole turn.
+  retry_max_attempts: 3
+  retry_base_delay: 1.0
+
   # The plain single-model agent loop (used when --orchestrate
   # is NOT passed), and the fallback model for any orchestration
   # role below left as "".
@@ -83,6 +99,12 @@ llm:
 agent_loop:
   # Maximum model/tool round-trips before giving up on a request.
   max_iterations: 10
+
+  # Longest agent conversation (combined user/assistant/tool
+  # turns) kept in memory before the oldest turns are dropped.
+  # Bounds memory and context growth on models with small
+  # windows; history is pruned oldest-first without fail.
+  max_messages: 100
 
 # ------------------------------------------------------------
 # pipeline — orchestration harness control flow. Everything

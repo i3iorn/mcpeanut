@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..agent.messages import user_message
-from ..agent.protocols import ProviderClient
+from ..agent import ProviderClient
 from ..logging import get_logger
 from .dataset import EvalCase
 

@@ -4,7 +4,7 @@ from mcpeanut.logging import get_logger
 from mcpeanut.presentation import output
 from mcpeanut.presentation.spinner import Spinner
 from .tools import ToolRegistry, ToolExecutor
-from .protocols import ProviderMessage, ProviderClient
+from .providers import ProviderMessage, ProviderClient
 from .config import AgentConfig
 from .conversation import Conversation
 from .tool_runner import ToolRunner

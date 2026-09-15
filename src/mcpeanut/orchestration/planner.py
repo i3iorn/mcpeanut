@@ -7,7 +7,7 @@ from ..agent.messages import (
     assistant_message,
     user_message,
 )
-from ..agent.protocols import ProviderClient
+from ..agent import ProviderClient
 from ..agent.runtime_context import with_runtime_context
 from ..agent.tools import ToolRegistry
 from ..config import OrchestrationConfig

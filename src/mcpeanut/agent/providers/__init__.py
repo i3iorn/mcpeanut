@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ..protocols import ProviderClient
+from .protocols import ProviderClient, ProviderMessage
 from .settings import ModelSettings
 
 # ============================================================
@@ -138,6 +138,8 @@ __all__ = [
     "ModelSettings",
     "ProviderError",
     "ProviderFactory",
+    "ProviderClient",
+    "ProviderMessage",
     "ProviderNotAvailableError",
     "UnknownProviderError",
     "available_providers",

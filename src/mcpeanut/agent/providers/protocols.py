@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from .messages import ConversationMessage, NeutralToolCall
-from .tools import ToolDefinition
+from mcpeanut.agent.messages import ConversationMessage
+from mcpeanut.agent.tools import ToolDefinition
+
 
 # ============================================================
 # The provider seam
@@ -79,11 +80,3 @@ class ProviderClient(Protocol):
         provider's tool schema is the adapter's job.
         """
         ...
-
-
-__all__ = [
-    "ConversationMessage",
-    "NeutralToolCall",
-    "ProviderClient",
-    "ProviderMessage",
-]

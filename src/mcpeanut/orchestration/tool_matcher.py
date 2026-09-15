@@ -9,7 +9,7 @@ from ..agent.messages import (
     tool_result_message,
     user_message,
 )
-from ..agent.protocols import ProviderClient
+from ..agent import ProviderClient
 from ..agent.runtime_context import with_runtime_context
 from ..agent.tools import ToolDefinition
 from ..logging import get_logger

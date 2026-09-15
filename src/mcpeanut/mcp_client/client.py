@@ -121,7 +121,7 @@ class MCPClient:
 
         try:
             self.transport.close()
-        finally:
+        except Exception:
             pass
 
     # --------------------------------------------------------

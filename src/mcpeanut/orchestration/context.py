@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .models import PlanStep, StepResult
+from .summarize import summarize_text
 from ..logging import get_logger
 
 _logger = get_logger("orchestration.context")
@@ -99,10 +100,19 @@ class RunContext:
                 )
                 continue
 
-            text = dep_result.text.strip()
-
-            if len(text) > max_chars:
-                text = text[:max_chars] + "... (truncated)"
+            raw_text = dep_result.text.strip()
+            text = summarize_text(raw_text, max_chars=max_chars)
+            if len(raw_text) > max_chars:
+                _logger.info(
+                    "Oversized tool result summarized.",
+                    extra={
+                        "event": "oversized_tool_result",
+                        "step_id": dep_result.step.step_id,
+                        "original_chars": len(raw_text),
+                        "budget_chars": max_chars,
+                        "token_estimate": len(raw_text) // 4,
+                    },
+                )
 
             status = "succeeded" if dep_result.success else "failed"
 

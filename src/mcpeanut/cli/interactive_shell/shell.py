@@ -14,7 +14,7 @@ from ...mcp_client.server_manager import MCPServerManager
 
 def interactive_shell(
     model: str,
-        mcp: MCPServerManager,
+    mcp: MCPServerManager,
     executor: ToolExecutor,
     tools: ToolRegistry,
     max_iterations: int,

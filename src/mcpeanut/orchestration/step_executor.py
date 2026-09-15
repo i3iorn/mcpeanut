@@ -247,6 +247,22 @@ class StepExecutor:
                         f"{json.dumps(tool_def.input_schema, ensure_ascii=False)}."
                     )
 
+                # Escalate faster on repeated identical errors.
+                if len(attempts) >= 2:
+                    last_err = attempts[-1].error
+                    prev_err = attempts[-2].error
+                    if last_err and prev_err and last_err == prev_err:
+                        logger.warning(
+                            "Repeated identical error; accelerating failure.",
+                            extra={
+                                "event": "repeated_error_acceleration",
+                                "step_id": step.step_id,
+                                "error": last_err,
+                            },
+                        )
+                        # Skip remaining retries; proceed to exhaustion.
+                        break
+
                 messages.append(
                     tool_result_message(
                         "That tool call was invalid: "
@@ -307,6 +323,21 @@ class StepExecutor:
                         result.error_message,
                     )
                 )
+
+                # Escalate faster on repeated identical errors.
+                if len(attempts) >= 2:
+                    last_err = attempts[-1].error
+                    prev_err = attempts[-2].error
+                    if last_err and prev_err and last_err == prev_err:
+                        logger.warning(
+                            "Repeated identical error; accelerating failure.",
+                            extra={
+                                "event": "repeated_error_acceleration",
+                                "step_id": step.step_id,
+                                "error": last_err,
+                            },
+                        )
+                        break
 
                 messages.append(
                     tool_result_message(

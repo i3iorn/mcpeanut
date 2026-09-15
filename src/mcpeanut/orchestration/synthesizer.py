@@ -7,6 +7,9 @@ from ..logging import get_logger
 from ..presentation import output
 from .context import RunContext
 from .models import Plan
+import json
+
+from .summarize import summarize_text
 
 _logger = get_logger("synthesizer")
 
@@ -15,6 +18,8 @@ _SYNTHESIZER_SYSTEM_PROMPT = (
     "completed step results below. Be concise and do not invent "
     "information that isn't in the step results."
 )
+
+MAX_CONTEXT_CHARS = 10000
 
 
 class Synthesizer:
@@ -54,22 +59,95 @@ class Synthesizer:
             if result is None:
                 continue
 
+            raw_text = result.text.strip() or "(no output)"
+            # If output exceeds budget, summarize it structurally
+            summarized = summarize_text(raw_text, max_chars=3000)
             step_summaries.append(
-                f"- {step.description}: {result.text.strip() or '(no output)'}"
+                f"- {step.description}: {summarized}"
+            )
+
+        # Group by dependency groups for better model attention.
+        independent = [
+            s for s in step_summaries
+            if any(
+                step.depends_on == () for step in plan.steps
+                if f"- {step.description}" in s
+            )
+        ]
+        # Rebuild summaries grouped by dependency status.
+        grouped_summaries = []
+        if independent:
+            grouped_summaries.append("Independent steps:\n" + "\n".join(independent))
+        dependent = [
+            s for s in step_summaries if s not in independent
+        ]
+        if dependent:
+            grouped_summaries.append("Dependent steps:\n" + "\n".join(dependent))
+        summaries_text = "\n\n".join(grouped_summaries)
+        total_chars = len(summaries_text)
+
+        output.verbosity(2,
+            f"Synthesizing from {len(step_summaries)} step result(s)."
+        )
+        if total_chars > MAX_CONTEXT_CHARS:
+            output.verbosity(
+                2,
+                f"Total step output size ({total_chars}) exceeds budget; "
+                "individual results summarized with summarize_text."
+            )
+
+        # Build compact dependency graph for context
+        dependency_graph = "; ".join(
+            f"{step.step_id} -> {', '.join(step.depends_on) or '[]'}"
+            for step in plan.steps
+        )
+
+        structured_results = [
+            {
+                "step_id": step.step_id,
+                "description": step.description,
+                "depends_on": list(step.depends_on),
+                "success": result is not None and result.success,
+                "output_preview": summarize_text(
+                    (result.text if result else "")[:500], max_chars=500
+                ),
+            }
+            for step in plan.steps
+            for result in [context.result_for(step.step_id, generation=generation)]
+            if result is not None
+        ]
+
+        structured_block = json.dumps(structured_results, indent=2)
+
+        if total_chars > MAX_CONTEXT_CHARS:
+            output.verbosity(
+                2,
+                f"Total step output size ({total_chars}) exceeds budget; "
+                "individual results summarized with summarize_text."
+            )
+            context_payload = (
+                f"***CONTEXT TRUNCATED***\n"
+                f"Plan dependency graph: {dependency_graph}\n\n"
+                f"{summaries_text}\n\n"
+                f"***STRUCTURED RESULTS***\n{structured_block}\n"
+                f"***END TRUNCATED*** (budget ~{MAX_CONTEXT_CHARS//4} tokens)"
+            )
+        else:
+            context_payload = (
+                f"Plan dependency graph: {dependency_graph}\n\n"
+                "Completed steps:\n" + summaries_text
+                + f"\n\n***STRUCTURED RESULTS***\n{structured_block}"
             )
 
         messages = [
             user_message(
                 f"User request: {prompt}\n\n"
-                "Completed steps:\n" + "\n".join(step_summaries)
+                f"{context_payload}"
             ),
         ]
 
-        output.verbosity(2,
-            f"Synthesizing from {len(step_summaries)} step result(s)."
-        )
         output.verbosity(3,
-            f"Synthesis prompt: {messages[-1]['content']}"
+            f"Synthesis prompt length: {len(messages[-1]['content'])} chars"
         )
 
         answer = ""
@@ -109,7 +187,6 @@ class Synthesizer:
         if answer:
             return answer
 
-        return "\n".join(step_summaries) or (
+        return summaries_text or (
             "The request completed but produced no output."
         )
-

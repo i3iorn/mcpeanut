@@ -8,6 +8,9 @@ from .providers import ProviderMessage, ProviderClient
 from .config import AgentConfig
 from .conversation import Conversation
 from .tool_runner import ToolRunner
+from functools import lru_cache
+import json
+
 from .runtime_context import runtime_context
 
 _logger = get_logger("runner-runner")
@@ -34,6 +37,32 @@ class Agent:
         self.conversation = Conversation()
 
         self.tool_runner = ToolRunner(self.executor)
+
+        # Cache identical chat prompts to avoid redundant LLM calls.
+        original_chat = self.provider.chat
+
+        @lru_cache(maxsize=32)
+        def _cached_chat(
+            messages_json: str,
+            tools_json: str,
+            system_json: str | None,
+        ) -> ProviderMessage:
+            return original_chat(
+                messages=json.loads(messages_json),
+                tools=json.loads(tools_json),
+                system=system_json,
+            )
+
+        def chat_wrapper(
+            messages, tools=(), system=None
+        ) -> ProviderMessage:
+            return _cached_chat(
+                json.dumps(messages, sort_keys=True),
+                json.dumps(tools, sort_keys=True),
+                system,
+            )
+
+        self.provider.chat = chat_wrapper
 
         _logger.debug(
             "Agent initialized.",

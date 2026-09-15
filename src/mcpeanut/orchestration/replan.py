@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from .context import RunContext
 from .models import CircuitBreakerTripped
+from .summarize import summarize_text
 
 def build_replan_context(
     exc: CircuitBreakerTripped,
@@ -35,10 +36,7 @@ def build_replan_context(
 
         for result in completed:
 
-            text = result.text.strip()
-
-            if len(text) > max_chars:
-                text = text[:max_chars] + "... (truncated)"
+            text = summarize_text(result.text.strip(), max_chars=max_chars)
 
             lines.append(
                 f"- {result.step.description}: {text or '(no output)'}"

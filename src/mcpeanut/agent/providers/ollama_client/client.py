@@ -9,6 +9,7 @@ from .config import OllamaConfig
 from .logging import ollama_logger
 from .message import OllamaMessage
 from .model import OllamaModel
+from .retry import retry
 from .tool_call import render_tool_call
 from .tools import to_ollama_tools
 from ...config import SYSTEM_ROLE, USER_ROLE, ASSISTANT_ROLE, TOOL_ROLE
@@ -31,6 +32,11 @@ class OllamaClient:
     def __init__(self, config: OllamaConfig) -> None:
         self.config = config
 
+        # Resolved lazily on first request (see get_model_info /
+        # _clamp_context_length); None until then.
+        self._model_metadata: OllamaModel | None = None
+        self._effective_context_length: int | None = None
+
         self._client = ollama.Client(
             timeout=config.request_timeout,
         )
@@ -43,6 +49,7 @@ class OllamaClient:
                 "context_length": config.context_length,
                 "max_output_tokens": config.max_output_tokens,
                 "request_timeout": config.request_timeout,
+                "temperature": config.temperature,
             },
         )
 
@@ -67,7 +74,10 @@ class OllamaClient:
     # --------------------------------------------------------
 
     def get_model_info(self) -> OllamaModel:
-        """Load metadata for the configured model."""
+        """Load metadata for the configured model, cached."""
+
+        if self._model_metadata is not None:
+            return self._model_metadata
 
         _logger.debug(
             "Loading model metadata.",
@@ -78,7 +88,12 @@ class OllamaClient:
         )
 
         try:
-            model_info = OllamaModel.load(self.config.model)
+            model_info = retry(
+                lambda: OllamaModel.load(self.config.model),
+                max_attempts=self.config.retry_max_attempts,
+                base_delay=self.config.retry_base_delay,
+                description="loading model metadata",
+            )
 
         except Exception as exc:
             _logger.exception(
@@ -94,15 +109,67 @@ class OllamaClient:
                 f"Failed to load Ollama model metadata: {exc}"
             ) from exc
 
+        self._model_metadata = model_info
+
         _logger.debug(
             "Ollama model metadata loaded.",
             extra={
                 "event": "ollama_model_metadata_loaded",
                 "model": self.config.model,
+                "context_length": model_info.context_length,
+                "parameter_size": model_info.parameter_size,
+                "quantization": model_info.quantization,
             },
         )
 
         return model_info
+
+    def _effective_context(self) -> int:
+        """
+        The window to actually request via num_ctx.
+
+        Clamped to the model's own advertised context when that is
+        knowable and smaller than the configured window. Asking a
+        small local model for a 32K window it can't honor wastes
+        — and on low-memory machines fails — for nothing; Ollama
+        silently caps what it allocates, and a too-large request
+        can squander KV cache memory. Metadata failures fall back
+        to the configured value, so a momentarily-unreachable
+        Ollama never blocks a chat that doesn't strictly need the
+        clamp.
+        """
+
+        if self._effective_context_length is not None:
+            return self._effective_context_length
+
+        requested = self.config.context_length
+        self._effective_context_length = requested
+
+        try:
+            reported = self.get_model_info().context_length
+        except Exception as exc:
+            _logger.warning(
+                "Could not read model context length (%s); using "
+                "the configured value %d.",
+                exc,
+                requested,
+            )
+            return requested
+
+        if reported is None:
+            return requested
+
+        if requested > reported:
+            _logger.warning(
+                "Clamping num_ctx %d -> %d for model '%s' to match "
+                "its advertised context length.",
+                requested,
+                reported,
+                self.config.model,
+            )
+            self._effective_context_length = reported
+
+        return self._effective_context_length
 
     # --------------------------------------------------------
     # Chat
@@ -129,6 +196,8 @@ class OllamaClient:
         normalized_tools = to_ollama_tools(tools or ())
         ollama_messages = self._to_ollama_messages(messages, system=system)
 
+        num_ctx = self._effective_context()
+
         _logger.debug(
             "Sending chat request to Ollama.",
             extra={
@@ -136,20 +205,34 @@ class OllamaClient:
                 "model": self.config.model,
                 "message_count": len(ollama_messages),
                 "tool_schema_count": len(normalized_tools),
-                "context_length": self.config.context_length,
+                "context_length": num_ctx,
                 "max_output_tokens": self.config.max_output_tokens,
+                "temperature": self.config.temperature,
             },
         )
 
-        try:
-            response = self._client.chat(
+        def send() -> Any:
+            options: dict[str, Any] = {
+                "num_ctx": num_ctx,
+                "num_predict": self.config.max_output_tokens,
+            }
+
+            if self.config.temperature is not None:
+                options["temperature"] = self.config.temperature
+
+            return self._client.chat(
                 model=self.config.model,
                 messages=ollama_messages,
                 tools=normalized_tools,
-                options={
-                    "num_ctx": self.config.context_length,
-                    "num_predict": self.config.max_output_tokens,
-                },
+                options=options,
+            )
+
+        try:
+            response = retry(
+                send,
+                max_attempts=self.config.retry_max_attempts,
+                base_delay=self.config.retry_base_delay,
+                description="chat request",
             )
 
         except Exception as exc:

@@ -2,6 +2,8 @@ import json
 import sys
 from pathlib import Path
 
+from urlps import parse_url
+
 from .config_command import run_config_command
 from .eval_command import run_eval_command
 from .interactive_shell import interactive_shell
@@ -196,6 +198,8 @@ def main() -> int:
                 tools=tools,
                 config=_build_orchestration_config(args, logging_config),
                 provider=args.provider,
+                context_length=args.context_length,
+                max_output_tokens=args.max_output_tokens,
                 training_examples_path=args.training_examples,
             )
 
@@ -244,6 +248,7 @@ def main() -> int:
             orchestrator=orchestrator,
             feedback_sink=sink,
             ntfy_topic=args.ntfy_topic,
+            ntfy_server=parse_url(args.ntfy_server),
         )
 
         return 0

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 
+from .interactive_shell.ntfy import DEFAULT_NTFY_SERVER
 from ..config import DEFAULT_MODEL, DEFAULT_MAX_ITERATIONS, \
     CLI_COLUMNS, DEFAULT_PROVIDER, DEFAULT_CONTEXT_LENGTH, \
     DEFAULT_MAX_OUTPUT_TOKENS, LoggingConfig, OrchestrationConfig
@@ -390,7 +391,20 @@ def _add_output_arguments(
         help="Disable the interactive banner.",
     )
 
-    parser.add_argument(
+    ntfy_group = parser.add_argument_group(
+        "Ntfy",
+        "Used to remote connect with the agent."
+    )
+
+    ntfy_group.add_argument(
+        "--ntfy-server",
+        default=DEFAULT_NTFY_SERVER,
+        help=(
+            "The ntfy server to connect through."
+        )
+    )
+
+    ntfy_group.add_argument(
         "--ntfy-topic",
         metavar="TOPIC",
         default=None,

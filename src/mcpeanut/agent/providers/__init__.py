@@ -61,6 +61,9 @@ def _load_ollama() -> ProviderFactory:
                 context_length=settings.context_length,
                 max_output_tokens=settings.max_output_tokens,
                 request_timeout=settings.request_timeout,
+                temperature=settings.temperature,
+                retry_max_attempts=settings.retry_max_attempts,
+                retry_base_delay=settings.retry_base_delay,
             )
         )
 

@@ -12,7 +12,7 @@ from mcpeanut.agent.messages import (
     tool_result_message,
     user_message,
 )
-from mcpeanut.config import SYSTEM_PROMPT
+from mcpeanut.config import DEFAULT_MAX_MESSAGES, SYSTEM_PROMPT
 from .message_validation import validate_message
 from mcpeanut.logging import get_logger
 
@@ -24,7 +24,7 @@ _logger = get_logger("agent-runner")
 class ConversationLimits:
     """Limits used to prevent unbounded conversation growth."""
 
-    max_messages: int = 100
+    max_messages: int = DEFAULT_MAX_MESSAGES
 
     def __post_init__(self) -> None:
         if self.max_messages < 1:

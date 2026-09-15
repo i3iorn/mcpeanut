@@ -9,11 +9,11 @@ from mcpeanut.agent.messages import (
     tool_result_message,
     user_message,
 )
-from mcpeanut.agent.providers.ollama_client.client import OllamaClient
-from mcpeanut.agent.providers.ollama_client.config import OllamaConfig
-from mcpeanut.agent.providers.ollama_client.message import OllamaMessage
-from mcpeanut.agent.providers.ollama_client.retry import is_transient_failure
-from mcpeanut.agent.providers.ollama_client.tools import to_ollama_tools
+from mcpeanut.agent.providers.ollama.client import OllamaClient
+from mcpeanut.agent.providers.ollama.config import OllamaConfig
+from mcpeanut.agent.providers.ollama.message import OllamaMessage
+from mcpeanut.agent.providers.ollama.retry import is_transient_failure
+from mcpeanut.agent.providers.ollama.tools import to_ollama_tools
 
 from fakes import tool_def
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ollama
 import pytest
 
 from mcpeanut.agent.messages import (
@@ -9,7 +10,9 @@ from mcpeanut.agent.messages import (
     user_message,
 )
 from mcpeanut.agent.providers.ollama_client.client import OllamaClient
+from mcpeanut.agent.providers.ollama_client.config import OllamaConfig
 from mcpeanut.agent.providers.ollama_client.message import OllamaMessage
+from mcpeanut.agent.providers.ollama_client.retry import is_transient_failure
 from mcpeanut.agent.providers.ollama_client.tools import to_ollama_tools
 
 from fakes import tool_def
@@ -122,3 +125,265 @@ def test_to_ollama_messages_rejects_an_unknown_role():
 
     with pytest.raises(ValueError, match="Invalid message role"):
         OllamaClient._to_ollama_messages([{"role": "wizard", "content": "hi"}])
+
+
+def _ok_response(text: str = "hi") -> _Response:
+    return _Response({"role": "assistant", "content": text})
+
+
+# ----------------------------------------------------------------------
+# Retry with backoff on transient Ollama failures
+# ----------------------------------------------------------------------
+
+
+def test_is_transient_failure_classifies_errors():
+    """429/5xx and connection/timeout errors are retriable; a 404 is not."""
+
+    assert is_transient_failure(ConnectionError("reset"))
+    assert is_transient_failure(TimeoutError("timed out"))
+    assert is_transient_failure(
+        ollama.ResponseError("busy", status_code=429)
+    )
+    assert is_transient_failure(
+        ollama.ResponseError("upstream down", status_code=503)
+    )
+    assert not is_transient_failure(
+        ollama.ResponseError("model not found", status_code=404)
+    )
+    assert not is_transient_failure(ValueError("bad input"))
+
+    # Adapters that wrap a transient SDK error (RuntimeError over a
+    # timeout, e.g.) must still be classified as retriable.
+    wrapped = RuntimeError("metadata load failed")
+    wrapped.__cause__ = TimeoutError("connection to Ollama timed out")
+    assert is_transient_failure(wrapped)
+
+
+def _stub_show(monkeypatch) -> None:
+    """Keep model-metadata lookup off the network in chat tests."""
+
+    monkeypatch.setattr(
+        "mcpeanut.agent.providers.ollama_client.model.ollama.show",
+        lambda name: {},
+    )
+
+
+def test_chat_retries_transient_failures_then_succeeds(monkeypatch):
+    _stub_show(monkeypatch)
+
+    client = OllamaClient(
+        OllamaConfig(
+            model="test-model",
+            context_length=4096,
+            max_output_tokens=512,
+            retry_max_attempts=4,
+            retry_base_delay=0.01,
+        )
+    )
+
+    attempts = []
+
+    def flaky_chat(*args, **kwargs):
+        attempts.append((args, kwargs))
+        if len(attempts) < 3:
+            raise ollama.ResponseError("overloaded", status_code=429)
+        return _ok_response("finally")
+
+    monkeypatch.setattr(client._client, "chat", flaky_chat)
+    monkeypatch.setattr(
+        "mcpeanut.agent.providers.ollama_client.retry.time.sleep",
+        lambda _s: None,
+    )
+
+    message = client.chat([user_message("hi")])
+
+    assert message.content == "finally"
+    assert len(attempts) == 3
+
+
+def test_chat_does_not_retry_an_application_error(monkeypatch):
+    _stub_show(monkeypatch)
+
+    client = OllamaClient(
+        OllamaConfig(
+            model="test-model",
+            context_length=4096,
+            max_output_tokens=512,
+            retry_max_attempts=4,
+            retry_base_delay=0.01,
+        )
+    )
+
+    attempts = []
+
+    def failing_chat(*args, **kwargs):
+        attempts.append(1)
+        raise ollama.ResponseError("model not found", status_code=404)
+
+    monkeypatch.setattr(client._client, "chat", failing_chat)
+    monkeypatch.setattr(
+        "mcpeanut.agent.providers.ollama_client.retry.time.sleep",
+        lambda _s: None,
+    )
+
+    with pytest.raises(RuntimeError, match="model not found"):
+        client.chat([user_message("hi")])
+
+    assert len(attempts) == 1
+
+
+def test_retry_exhaustion_raises_the_last_error(monkeypatch):
+    _stub_show(monkeypatch)
+
+    client = OllamaClient(
+        OllamaConfig(
+            model="test-model",
+            context_length=4096,
+            max_output_tokens=512,
+            retry_max_attempts=2,
+            retry_base_delay=0.01,
+        )
+    )
+
+    attempts = []
+
+    def always_busy(*args, **kwargs):
+        attempts.append(1)
+        raise ollama.ResponseError("busy", status_code=429)
+
+    monkeypatch.setattr(client._client, "chat", always_busy)
+    monkeypatch.setattr(
+        "mcpeanut.agent.providers.ollama_client.retry.time.sleep",
+        lambda _s: None,
+    )
+
+    with pytest.raises(RuntimeError, match="busy"):
+        client.chat([user_message("hi")])
+
+    assert len(attempts) == 2
+
+
+# ----------------------------------------------------------------------
+# num_ctx clamped to the model's advertised context
+# ----------------------------------------------------------------------
+
+
+def test_num_ctx_is_clamped_to_the_models_context_length(monkeypatch):
+    """Configured 32768 with a model advertising 8192 → ask for 8192."""
+
+    client = OllamaClient(
+        OllamaConfig(
+            model="small-model",
+            context_length=32768,
+            max_output_tokens=512,
+        )
+    )
+
+    def fake_show(name):
+        return {
+            "model_info": {"llama.context_length": 8192},
+            "details": {
+                "parameter_size": "3B",
+                "quantization_level": "Q4_K_M",
+            },
+        }
+
+    monkeypatch.setattr(
+        "mcpeanut.agent.providers.ollama_client.model.ollama.show",
+        fake_show,
+    )
+
+    seen: dict[str, object] = {}
+
+    def capture_chat(*args, **kwargs):
+        seen["options"] = kwargs["options"]
+        return _ok_response()
+
+    monkeypatch.setattr(client._client, "chat", capture_chat)
+
+    client.chat([user_message("hi")])
+
+    assert seen["options"]["num_ctx"] == 8192
+
+
+def test_num_ctx_keeps_configured_value_when_metadata_hides_it(monkeypatch):
+    """Metadata failure must fall back to the configured window, not fail."""
+
+    client = OllamaClient(
+        OllamaConfig(
+            model="tiny-model",
+            context_length=4096,
+            max_output_tokens=512,
+        )
+    )
+
+    def fake_show(name):
+        return {}
+
+    monkeypatch.setattr(
+        "mcpeanut.agent.providers.ollama_client.model.ollama.show",
+        fake_show,
+    )
+
+    seen: dict[str, object] = {}
+
+    def capture_chat(*args, **kwargs):
+        seen["options"] = kwargs["options"]
+        return _ok_response()
+
+    monkeypatch.setattr(client._client, "chat", capture_chat)
+
+    client.chat([user_message("hi")])
+
+    assert seen["options"]["num_ctx"] == 4096
+
+
+# ----------------------------------------------------------------------
+# Temperature
+# ----------------------------------------------------------------------
+
+
+def test_temperature_is_sent_when_configured(monkeypatch):
+    client = OllamaClient(
+        OllamaConfig(
+            model="test-model",
+            context_length=4096,
+            max_output_tokens=512,
+            temperature=0.2,
+        )
+    )
+
+    seen: dict[str, object] = {}
+
+    def capture_chat(*args, **kwargs):
+        seen["options"] = kwargs["options"]
+        return _ok_response()
+
+    monkeypatch.setattr(client._client, "chat", capture_chat)
+
+    client.chat([user_message("hi")])
+
+    assert seen["options"]["temperature"] == 0.2
+
+
+def test_temperature_is_omitted_when_not_configured(monkeypatch):
+    client = OllamaClient(
+        OllamaConfig(
+            model="test-model",
+            context_length=4096,
+            max_output_tokens=512,
+            temperature=None,
+        )
+    )
+
+    seen: dict[str, object] = {}
+
+    def capture_chat(*args, **kwargs):
+        seen["options"] = kwargs["options"]
+        return _ok_response()
+
+    monkeypatch.setattr(client._client, "chat", capture_chat)
+
+    client.chat([user_message("hi")])
+
+    assert "temperature" not in seen["options"]

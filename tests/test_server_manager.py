@@ -51,19 +51,21 @@ def patched_manager(monkeypatch, clients: dict[str, FakeClient]) -> MCPServerMan
     monkeypatch.setattr(MCPClient, "from_config", staticmethod(fake_from_config))
 
     configs = [server_config(name) for name in clients]
-    return MCPServerManager(configs)
+    manager = MCPServerManager()
+    manager.load_servers(configs)
+    return manager
 
 
 def test_at_least_one_server_is_required():
 
     with pytest.raises(ValueError, match="At least one"):
-        MCPServerManager([])
+        MCPServerManager().load_servers([])
 
 
 def test_duplicate_server_names_are_rejected():
 
     with pytest.raises(ValueError, match="Duplicate MCP server names"):
-        MCPServerManager([server_config("a"), server_config("a")])
+        MCPServerManager().load_servers([server_config("a"), server_config("a")])
 
 
 def test_list_tools_merges_tools_from_every_server(monkeypatch):
@@ -148,3 +150,61 @@ def test_list_tools_recomputes_ownership_on_each_call(monkeypatch):
     result = manager.call_tool("search", {})
 
     assert result.is_error
+
+
+def test_a_failed_server_does_not_block_the_rest(monkeypatch):
+    """start() reports broken servers instead of aborting, and their
+    tools are excluded rather than killing the whole process."""
+
+    broken = FakeClient("broken", [{"name": "boom"}])
+
+    def fail_start() -> None:
+        raise RuntimeError("binary exploded")
+
+    broken.start = fail_start
+
+    healthy = FakeClient("healthy", [{"name": "search"}])
+    manager = patched_manager(
+        monkeypatch, {"broken": broken, "healthy": healthy}
+    )
+
+    failures = manager.start()
+
+    assert failures == [("broken", "binary exploded")]
+    assert "broken" in manager._failed_servers
+
+    names = {tool["name"] for tool in manager.list_tools()}
+    assert names == {"search"}
+
+    result = manager.call_tool("search", {})
+    assert not result.is_error or result.text is not None
+
+    # Closing a server that never started must be a no-op, not an error.
+    manager.close()
+
+
+def test_reload_resets_failed_server_state(monkeypatch):
+    """load_servers() replaces clients wholesale, so failures recorded
+    against the previous configuration must not leak into the new one."""
+
+    broken = FakeClient("broken", [{"name": "boom"}])
+
+    def fail_start() -> None:
+        raise RuntimeError("binary exploded")
+
+    broken.start = fail_start
+
+    healthy = FakeClient("healthy", [{"name": "search"}])
+    manager = patched_manager(
+        monkeypatch, {"broken": broken, "healthy": healthy}
+    )
+
+    assert manager.start()
+
+    # Drop "broken" from the config on reload; its failure record
+    # must not survive to poison the reloaded set.
+    manager.load_servers([server_config("healthy")])
+
+    assert manager._failed_servers == set()
+    assert manager.start() == []
+    assert {tool["name"] for tool in manager.list_tools()} == {"search"}

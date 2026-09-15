@@ -16,7 +16,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mcpeanut",
         description=(
-            "Tiny MCP agent with a pluggable model provider. "
+            "Tiny MCP runner with a pluggable model provider. "
             "Run `mcpeanut config --help` to manage persistent "
             "user settings (e.g. a default --servers-file)."
         ),
@@ -39,7 +39,7 @@ def _add_logging_arguments(
 ) -> None:
     """
     Flags for app-wide structured file logging — every component
-    (CLI, simple agent loop, orchestrator, MCP client) logs
+    (CLI, simple runner loop, orchestrator, MCP client) logs
     through this, for after-the-fact investigation of failures.
     This is separate from -v/-vv/-vvv, which is real-time
     terminal output and never written to a file.
@@ -93,7 +93,7 @@ def _add_orchestration_arguments(
     Flags for the multi-model orchestration pipeline (planner +
     tool-matcher + harness).
 
-    Disabled by default: the simple single-model agent loop
+    Disabled by default: the simple single-model runner loop
     remains mcpeanut's default behavior. Pass --orchestrate to
     opt in.
     """
@@ -109,7 +109,7 @@ def _add_orchestration_arguments(
         help=(
             "Use the multi-model orchestration pipeline (planner "
             "+ tool-matcher + validating harness) instead of the "
-            "default single-model agent loop."
+            "default single-model runner loop."
         ),
     )
 
@@ -329,7 +329,7 @@ def _add_server_arguments(
         type=int,
         default=DEFAULT_MAX_ITERATIONS,
         help=(
-            "Maximum agent/tool iterations "
+            "Maximum runner/tool iterations "
             f"(default: {DEFAULT_MAX_ITERATIONS})."
         ),
     )
@@ -357,7 +357,7 @@ def _add_introspection_arguments(
     parser: argparse.ArgumentParser,
 ) -> None:
     """Flags that report what mcpeanut found and exit without
-    running the agent."""
+    running the runner."""
 
     parser.add_argument(
         "--tools",
@@ -393,7 +393,7 @@ def _add_output_arguments(
 
     ntfy_group = parser.add_argument_group(
         "Ntfy",
-        "Used to remote connect with the agent."
+        "Used to remote connect with the runner."
     )
 
     ntfy_group.add_argument(

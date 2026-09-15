@@ -4,6 +4,7 @@ from .command_handler import CommandHandler
 from .agent_runner import AgentRunner
 from .commands import COMMAND_REGISTRY, CommandResult
 from mcpeanut.presentation import output
+from ...agent import Agent
 from ...logging import get_logger
 
 _logger = get_logger(__name__)
@@ -42,7 +43,7 @@ class InteractiveSession:
         prompt_source: object | None = None,
         response_sink: Callable[[str], None] | None = None,
     ):
-        self.agent = agent
+        self.runner = agent
         self.commands = commands
         self.columns = columns
         self.show_banner = show_banner
@@ -62,11 +63,11 @@ class InteractiveSession:
     def run(self) -> None:
         if self.show_banner:
             output.banner(
-                model=self.agent.model,
-                tools=self.agent.tools,
+                model=self.runner.agent.provider.model,
+                tools=self.runner.agent.executor.registry.tools,
                 width=self.columns,
-                context_length=self.agent.context_length,
-                max_output_tokens=self.agent.max_output_tokens,
+                context_length=self.runner.context_length,
+                max_output_tokens=self.runner.max_output_tokens,
                 commands=sorted(c.name for c in COMMAND_REGISTRY),
             )
 
@@ -93,8 +94,8 @@ class InteractiveSession:
                 result = self.commands.handle(
                     prompt,
                     self.last_answer,
-                    context_length=self.agent.context_length,
-                    max_output_tokens=self.agent.max_output_tokens,
+                    context_length=self.runner.context_length,
+                    max_output_tokens=self.runner.max_output_tokens,
                 )
 
                 _logger.info(*result.to_log())
@@ -133,7 +134,7 @@ class InteractiveSession:
                 continue
 
             try:
-                self.last_answer = self.agent.run(prompt)
+                self.last_answer = self.runner.run(prompt)
 
                 output.response(str(self.last_answer), width=self.columns)
                 self._publish(str(self.last_answer))
@@ -142,7 +143,7 @@ class InteractiveSession:
                 output.error("Operation interrupted.")
             except Exception as exc:
                 # Previously unlogged: the full traceback for every
-                # agent-run failure in interactive mode was lost,
+                # runner-run failure in interactive mode was lost,
                 # leaving only the short message shown to the user.
                 _logger.exception(
                     "Agent run failed.",
@@ -174,15 +175,16 @@ class InteractiveSession:
 
         A command function only receives a CommandInput — it has no
         reference to the AgentRunner it's running inside, so it has
-        no way to act on the agent itself (e.g. switching models).
+        no way to act on the runner itself (e.g. switching models).
         `state` is how it asks the session to do that instead.
         """
 
         requested_model = result.state.get("model")
+        new_agent = self.runner.agent.with_new_model(requested_model)
 
         if requested_model is not None:
             try:
-                self.agent.switch_model(requested_model)
+                self.runner.switch_agent(new_agent)
                 output.success(f"Switched to model: {requested_model}")
 
             except Exception as exc:
@@ -199,7 +201,7 @@ class InteractiveSession:
         server_configs = result.state.get("reload_servers")
         if server_configs is not None:
             try:
-                failures = self.agent.reload_servers(server_configs)
+                failures = self.runner.reload_servers(server_configs)
             except Exception as exc:
                 _logger.warning(
                     "Server reload failed.",
@@ -242,7 +244,7 @@ class InteractiveSession:
 
         # A response_sink is the only feedback channel for a caller
         # with no terminal of their own (e.g. an ntfy topic), so a
-        # command's own message needs the same treatment an agent
+        # command's own message needs the same treatment an runner
         # answer gets — otherwise something like an unrecognized
         # command or a /feedback confirmation would be printed here
         # and never reach them at all.

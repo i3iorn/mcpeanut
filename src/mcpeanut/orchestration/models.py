@@ -211,7 +211,7 @@ class Plan:
 class ToolCallProposal:
     """A tool name + arguments proposed by the tool-matcher model.
 
-    Deliberately distinct from agent.tools.ToolCall: a proposal
+    Deliberately distinct from runner.tools.ToolCall: a proposal
     is what the matcher suggested and has not yet been validated
     against the tool's schema, whereas a ToolCall is something
     the executor is willing to run.

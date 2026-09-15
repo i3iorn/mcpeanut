@@ -10,7 +10,7 @@ from .interactive_shell import interactive_shell
 from .parser import build_parser
 from mcpeanut.agent import run_agent
 from ..agent.providers import available_providers
-from ..agent.tools import ToolRegistry
+from ..agent.tools import ToolRegistry, ToolExecutor
 from ..config import CLI_COLUMNS, MIN_COLUMNS
 from ..feedback.file_sink import FileFeedbackSink
 from mcpeanut.logging import get_logger
@@ -203,6 +203,11 @@ def main() -> int:
                 training_examples_path=args.training_examples,
             )
 
+        executor = ToolExecutor(
+            mcp=mcp,
+            registry=tools,
+        )
+
         # ----------------------------------------------------
         # One-shot mode
         # ----------------------------------------------------
@@ -215,12 +220,11 @@ def main() -> int:
                 answer = run_agent(
                     model=args.model,
                     prompt=args.prompt,
-                    mcp=mcp,
-                    tools=tools,
                     max_iterations=args.max_iterations,
                     context_length=args.context_length,
                     max_output_tokens=args.max_output_tokens,
                     provider=args.provider,
+                    executor=executor,
                 )
 
             output.response(
@@ -249,6 +253,7 @@ def main() -> int:
             feedback_sink=sink,
             ntfy_topic=args.ntfy_topic,
             ntfy_server=parse_url(args.ntfy_server),
+            executor=executor,
         )
 
         return 0

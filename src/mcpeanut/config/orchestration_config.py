@@ -145,8 +145,8 @@ class OrchestrationConfig:
 
 
 # Provider construction deliberately does NOT live here. Every
-# provider adapter imports this module (e.g. OllamaConfig reads
+# provider adapter imports this module (e.g. ProviderConfig reads
 # DEFAULT_REQUEST_TIMEOUT), so a factory here that imports the
 # adapters would be a circular import. It lives in
-# mcpeanut.agent.providers instead; this module owns only the
+# mcpeanut.runner.providers instead; this module owns only the
 # `llm.provider` string, as DEFAULT_PROVIDER above.

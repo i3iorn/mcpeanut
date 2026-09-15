@@ -38,7 +38,7 @@ def clear_fn(command_input: CommandInput) -> CommandResult:
     print("\033[2J\033[H", end="")
 
     output.banner(
-        model=command_input.model,
+        model=command_input.provider.model,
         tools=command_input.tools,
         width=command_input.columns,
         context_length=command_input.context_length,
@@ -148,7 +148,7 @@ def feedback_fn(command_input: CommandInput) -> CommandResult:
         prompt=command_input.prompt,
         answer=answer,
         timestamp=datetime.datetime.now(),
-        model=command_input.model,
+        model=command_input.provider.model,
         rating=rating,
     )
 
@@ -224,7 +224,7 @@ def model_fn(command_input: CommandInput) -> CommandResult:
         )
 
     print(
-        f"\nModel: {command_input.model}\n"
+        f"\nModel: {command_input.provider.model}\n"
     )
 
     return CommandResult(
@@ -234,6 +234,33 @@ def model_fn(command_input: CommandInput) -> CommandResult:
 
 model_command = InteractiveCommand(
     name="/model",
+    description="Show or select a model.",
+    aliases=(),
+    command=model_fn,
+    parameters=(
+        CommandParameter(
+            name="model",
+            description="Model name.",
+            required=False,
+        ),
+    ),
+)
+
+
+# ----------------------------------------------------------------------
+# /models
+# ----------------------------------------------------------------------
+
+def models_fn(command_input: CommandInput) -> CommandResult:
+    available_models = command_input.get("models")
+
+    return CommandResult(
+        handled=True,
+    )
+
+
+models_command = InteractiveCommand(
+    name="/models",
     description="Show or select a model.",
     aliases=(),
     command=model_fn,

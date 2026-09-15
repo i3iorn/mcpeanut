@@ -175,4 +175,4 @@ class Output:
             raise TypeError(f"Message must be of type str, not {type(msg)}.")
 
         if lvl <= self._verbosity:
-            print(str("v"*lvl).rjust(4) + " " + msg)
+            print(str("v"*lvl).rjust(6) + " " + msg)

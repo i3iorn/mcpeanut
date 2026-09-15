@@ -64,7 +64,7 @@ class PeanutWidgets:
             "",
             self.text.center("MCPeanut", inner),
             self.text.center(
-                "Tiny Ollama + MCP agent",
+                "Tiny Ollama + MCP runner",
                 inner,
             ),
             "",

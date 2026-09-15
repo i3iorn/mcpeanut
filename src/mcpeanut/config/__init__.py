@@ -54,10 +54,10 @@ from .logging_config import LoggingConfig
 from .orchestration_config import OrchestrationConfig
 
 # Provider construction deliberately does NOT live here. Every
-# provider adapter imports this package (e.g. OllamaConfig reads
+# provider adapter imports this package (e.g. ProviderConfig reads
 # DEFAULT_REQUEST_TIMEOUT), so a factory here that imported the
 # adapters would be a circular import. It lives in
-# mcpeanut.agent.providers instead; this package owns only the
+# mcpeanut.runner.providers instead; this package owns only the
 # `llm.provider` string, as DEFAULT_PROVIDER above.
 
 __all__ = [

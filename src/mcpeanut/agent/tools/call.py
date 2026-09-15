@@ -13,7 +13,7 @@ class ToolCall:
     arguments: dict[str, Any]
 
     # Correlates this call with the result that answers it. Empty
-    # for calls the agent constructs itself rather than receiving
+    # for calls the runner constructs itself rather than receiving
     # from a model.
     id: str = ""
 

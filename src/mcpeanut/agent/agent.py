@@ -3,42 +3,35 @@ from __future__ import annotations
 from mcpeanut.logging import get_logger
 from mcpeanut.presentation import output
 from mcpeanut.presentation.spinner import Spinner
-from .tools import ToolRegistry, ToolExecutor
+from .tools import ToolExecutor
 from .providers import ProviderMessage, ProviderClient
 from .config import AgentConfig
 from .conversation import Conversation
 from .tool_runner import ToolRunner
 from .runtime_context import runtime_context
-from ..mcp_client.server_manager import MCPServerManager
 
-_logger = get_logger("agent-runner")
+_logger = get_logger("runner-runner")
 
 
 class Agent:
-    """MCPeanut agent.
+    """MCPeanut runner.
 
     Coordinates the language model, conversation state,
-    tool registry, tool execution, and agent loop.
+    tool registry, tool execution, and runner loop.
     """
 
     def __init__(
         self,
         provider: ProviderClient,
-        tools: ToolRegistry,
-        mcp: MCPServerManager,
+        executor: ToolExecutor,
         config: AgentConfig | None = None,
     ) -> None:
 
         self.provider = provider
-        self.tools = tools
         self.config = config or AgentConfig()
+        self.executor = executor
 
         self.conversation = Conversation()
-
-        self.executor = ToolExecutor(
-            mcp=mcp,
-            registry=tools,
-        )
 
         self.tool_runner = ToolRunner(self.executor)
 
@@ -47,7 +40,7 @@ class Agent:
             extra={
                 "event": "agent_initialized",
                 "model": provider.model,
-                "tool_count": len(tools),
+                "tool_count": len(self.executor.registry.tools),
                 "max_iterations": self.config.max_iterations,
             },
         )
@@ -56,11 +49,22 @@ class Agent:
     # Public API
     # ========================================================
 
+    def with_new_model(self, requested_model: str) -> Agent:
+        new_provider_class = self.provider.__class__
+        new_provider = new_provider_class(
+            config=self.provider.config
+        )
+        return Agent(
+            new_provider,
+            config=self.config,
+            executor=self.executor,
+        )
+
     def run(
         self,
         prompt: str,
     ) -> str:
-        """Run the agent against a user prompt."""
+        """Run the runner against a user prompt."""
 
         _logger.info(
             "Agent run started.",
@@ -89,7 +93,7 @@ class Agent:
 
         output.verbosity(
             1,
-            f"Starting agent loop (max_iterations={self.config.max_iterations})."
+            f"Starting runner loop (max_iterations={self.config.max_iterations})."
         )
 
         spinner = None
@@ -251,7 +255,7 @@ class Agent:
     # ========================================================
 
     def _ask_model(self) -> ProviderMessage:
-        """Ask Provider for the next agent response."""
+        """Ask Provider for the next runner response."""
 
         output.verbosity(2,
             f"Sending {len(self.conversation.messages)} message(s) "
@@ -262,7 +266,7 @@ class Agent:
             f"{self.conversation.messages[-1]}"
         )
         output.verbosity(3,
-            f"Offering {len(self.tools)} tool schema(s)."
+            f"Offering {len(self.executor.registry.tools)} tool schema(s)."
         )
 
         _logger.debug(
@@ -271,13 +275,13 @@ class Agent:
                 "event": "agent_model_request",
                 "message_count": len(self.conversation.messages),
                 "model": self.provider.model,
-                "tool_schema_count": len(self.tools),
+                "tool_schema_count": len(self.executor.registry.tools),
             },
         )
 
         response = self.provider.chat(
             messages=self.conversation.messages,
-            tools=tuple(self.tools),
+            tools=tuple(v for k, v in self.executor.registry.tools.items()),
             system=self.conversation.system_prompt,
         )
 
@@ -348,7 +352,7 @@ class Agent:
 
         return (
             "MCPeanut reached its maximum number of "
-            f"agent iterations "
+            f"runner iterations "
             f"({self.config.max_iterations}) "
             "before finishing the request."
         )

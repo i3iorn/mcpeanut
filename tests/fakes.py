@@ -19,7 +19,7 @@ from mcpeanut.mcp_client import MCPToolResult
 # These exist because `ProviderClient.chat` is provider-neutral:
 # nothing here imports ollama, and no network is involved. That
 # is the whole point of the adapter migration — before it, the
-# agent loop could not be exercised without a live model.
+# runner loop could not be exercised without a live model.
 #
 
 

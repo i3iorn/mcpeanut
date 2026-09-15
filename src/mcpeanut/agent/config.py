@@ -17,7 +17,7 @@ _logger = get_logger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class AgentConfig:
-    """Runtime configuration for an MCPeanut agent."""
+    """Runtime configuration for an MCPeanut runner."""
 
     max_iterations: int = DEFAULT_MAX_ITERATIONS
 
@@ -25,7 +25,7 @@ class AgentConfig:
 
         if self.max_iterations <= 0:
             _logger.error(
-                "Invalid agent configuration.",
+                "Invalid runner configuration.",
                 extra={
                     "event": "agent_config_invalid",
                     "max_iterations": self.max_iterations,

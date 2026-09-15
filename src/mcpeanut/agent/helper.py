@@ -3,21 +3,20 @@ from __future__ import annotations
 from .agent import Agent
 from .config import AgentConfig
 from .providers import ModelSettings, create_provider
-from .tools import ToolRegistry
+from .tools import ToolRegistry, ToolExecutor
 from ..mcp_client.server_manager import MCPServerManager
 
 
 def run_agent(
     model: str,
     prompt: str,
-    mcp: MCPServerManager,
-    tools: ToolRegistry,
+    executor: ToolExecutor,
     max_iterations: int,
     context_length: int,
     max_output_tokens: int,
     provider: str,
 ) -> str:
-    """Run an MCPeanut agent for a single prompt."""
+    """Run an MCPeanut runner for a single prompt."""
 
     client = create_provider(
         provider,
@@ -28,10 +27,10 @@ def run_agent(
         ),
     )
 
+
     agent = Agent(
+        executor=executor,
         provider=client,
-        tools=tools,
-        mcp=mcp,
         config=AgentConfig(max_iterations=max_iterations),
     )
 

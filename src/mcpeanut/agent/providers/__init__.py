@@ -46,7 +46,8 @@ ProviderFactory = Callable[[ModelSettings], ProviderClient]
 def _load_ollama() -> ProviderFactory:
 
     try:
-        from .ollama import OllamaClient, OllamaConfig
+        from .ollama import OllamaClient
+        from .config import ProviderConfig
 
     except ImportError as exc:
         raise ProviderNotAvailableError(
@@ -54,9 +55,9 @@ def _load_ollama() -> ProviderFactory:
             "pip install ollama"
         ) from exc
 
-    def build(settings: ModelSettings) -> ProviderClient:
+    def build(settings: ModelSettings) -> OllamaClient:
         return OllamaClient(
-            OllamaConfig(
+            ProviderConfig(
                 model=settings.model,
                 context_length=settings.context_length,
                 max_output_tokens=settings.max_output_tokens,

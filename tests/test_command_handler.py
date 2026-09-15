@@ -106,7 +106,7 @@ def test_a_message_that_looks_like_an_absolute_path_is_passed_to_the_agent():
     "/" was treated as a command attempt, even an ordinary message
     that happens to reference a file path — a common shape of input
     for a coding assistant. It was swallowed as "Unknown command"
-    and never reached the agent at all."""
+    and never reached the runner at all."""
 
     result = handle(
         build_handler(), "/home/user/project/file.py has a bug on line 12"

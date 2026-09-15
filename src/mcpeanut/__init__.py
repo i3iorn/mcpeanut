@@ -1,4 +1,4 @@
-"""MCP CLI agent."""
+"""MCP CLI runner."""
 from mcpeanut.cli import main
 
 __version__ = "0.1.0"

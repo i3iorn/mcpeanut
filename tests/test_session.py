@@ -32,8 +32,8 @@ class FakeAgentRunner:
 
 
 class FakeCommandHandler:
-    """Always passes the prompt straight to the agent — enough to
-    drive InteractiveSession.run() through the agent-run path
+    """Always passes the prompt straight to the runner — enough to
+    drive InteractiveSession.run() through the runner-run path
     without a real CommandHandler."""
 
     def handle(self, prompt, last_answer, *, context_length, max_output_tokens):
@@ -156,7 +156,7 @@ def run_one_turn(session: InteractiveSession, monkeypatch, prompt: str):
 
 def test_a_failed_agent_run_is_logged_not_just_shown(monkeypatch, caplog, capsys):
     """Regression lock: this failure path previously had no logging
-    call at all, so the only trace of an agent-run failure in
+    call at all, so the only trace of an runner-run failure in
     interactive mode was the short message printed to the user —
     the full traceback was never written anywhere."""
 

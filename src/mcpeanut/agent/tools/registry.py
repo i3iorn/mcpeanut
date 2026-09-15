@@ -5,11 +5,11 @@ from typing import Any, Iterator
 from .definition import ToolDefinition
 from ...logging import get_logger
 
-_logger = get_logger("agent.tools.registry")
+_logger = get_logger("runner.tools.registry")
 
 
 class ToolRegistry:
-    """Registry of tools available to the agent."""
+    """Registry of tools available to the runner."""
 
     def __init__(
         self,
@@ -21,6 +21,10 @@ class ToolRegistry:
         if tools:
             for tool in tools:
                 self.register(tool)
+
+    @property
+    def tools(self) -> dict[str, ToolDefinition]:
+        return self._tools
 
     @classmethod
     def from_mcp(

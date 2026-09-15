@@ -1,6 +1,6 @@
 from urlps import URL
 
-from mcpeanut.agent.tools import ToolRegistry
+from mcpeanut.agent.tools import ToolRegistry, ToolExecutor
 from .agent_runner import AgentRunner
 from .command_handler import CommandHandler
 from .ntfy import DEFAULT_NTFY_SERVER, NtfyIO
@@ -8,12 +8,14 @@ from .session import InteractiveSession
 from mcpeanut.feedback import FeedbackSink
 from mcpeanut.orchestration import Orchestrator
 from mcpeanut.presentation import output
+from ...agent import create_provider, ModelSettings, Agent, AgentConfig
 from ...mcp_client.server_manager import MCPServerManager
 
 
 def interactive_shell(
     model: str,
-    mcp: MCPServerManager,
+        mcp: MCPServerManager,
+    executor: ToolExecutor,
     tools: ToolRegistry,
     max_iterations: int,
     context_length: int,
@@ -26,20 +28,32 @@ def interactive_shell(
     ntfy_topic: str | None = None,
     ntfy_server: URL | None = None,
 ) -> None:
+    model_provider = create_provider(
+        provider,
+        ModelSettings(
+            model=model,
+            context_length=context_length,
+            max_output_tokens=max_output_tokens,
+        ),
+    )
 
-    agent = AgentRunner(
-        model=model,
+    agent = Agent(
+        provider=model_provider,
+        executor=executor,
+        config=AgentConfig(max_iterations=max_iterations),
+    )
+
+    runner = AgentRunner(
+        agent=agent,
         mcp=mcp,
-        tools=tools,
         max_iterations=max_iterations,
         context_length=context_length,
         max_output_tokens=max_output_tokens,
         orchestrator=orchestrator,
-        provider=provider,
     )
 
     commands = CommandHandler(
-        model=model,
+        provider=model_provider,
         tools=tools,
         columns=columns,
         show_banner=show_banner,
@@ -65,7 +79,7 @@ def interactive_shell(
         )
 
     session = InteractiveSession(
-        agent=agent,
+        agent=runner,
         commands=commands,
         columns=columns,
         show_banner=show_banner,

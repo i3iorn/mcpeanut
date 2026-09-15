@@ -8,7 +8,7 @@ from .providers import ProviderMessage
 from .tools import ToolCall, ToolExecutor
 from .tools.serialize import serialize_mcp_tool_result
 
-_logger = get_logger("agent-runner")
+_logger = get_logger("runner-runner")
 
 # ============================================================
 # Running the tool calls a model asked for
@@ -19,7 +19,7 @@ _logger = get_logger("agent-runner")
 # than exceptions, and record every result against the call id
 # that requested it.
 #
-# Separate from the agent loop because it is the half that talks
+# Separate from the runner loop because it is the half that talks
 # to the outside world. The loop decides whether to keep going;
 # this decides what actually happened when it did.
 #

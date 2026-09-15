@@ -3,17 +3,19 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from mcpeanut.agent import ProviderClient
+
 
 @dataclass
 class CommandInput:
     prompt: str
     last_answer: str | None
-    model: str
     tools: Any
     columns: int
     context_length: int
     max_output_tokens: int
     feedback_sink: Any
+    provider: ProviderClient
 
     # Arguments supplied to the interactive command.
     args: list[str] = field(default_factory=list)

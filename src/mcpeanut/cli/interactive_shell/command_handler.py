@@ -2,7 +2,7 @@ import difflib
 import re
 import shlex
 
-from mcpeanut.agent import ToolRegistry
+from mcpeanut.agent import ToolRegistry, ProviderClient
 from .commands import CommandResult, COMMAND_REGISTRY, CommandInput
 from mcpeanut.feedback import FeedbackSink
 from mcpeanut.logging import get_logger
@@ -16,9 +16,9 @@ _logger = get_logger("interactive_shell.command_handler")
 # visibly an absolute file path ("/home/user/project/file.py has a
 # bug"), which is common input for a coding assistant and was
 # previously swallowed whole as an "Unknown command" instead of
-# ever reaching the agent. Anything with a second slash or a dot
+# ever reaching the runner. Anything with a second slash or a dot
 # right after the first token doesn't look like a command, so it
-# falls through to the agent instead.
+# falls through to the runner instead.
 _COMMAND_TOKEN_RE = re.compile(r"^/[\w?][\w-]*$")
 
 
@@ -29,17 +29,17 @@ def _looks_like_a_command(token: str) -> bool:
 class CommandHandler:
     def __init__(
         self,
-        model: str,
         tools: ToolRegistry,
         columns: int,
         show_banner: bool,
+        provider: ProviderClient,
         feedback_sink: FeedbackSink | None,
     ):
-        self.model = model
         self.tools = tools
         self.columns = columns
         self.show_banner = show_banner
         self.feedback_sink = feedback_sink
+        self.provider = provider
 
     def handle(
         self,
@@ -78,7 +78,7 @@ class CommandHandler:
 
         if not parts:
             _logger.debug(
-                "Empty prompt after parsing; passing to agent.",
+                "Empty prompt after parsing; passing to runner.",
                 extra={"event": "command_handler_empty_prompt"},
             )
             return CommandResult(
@@ -91,12 +91,12 @@ class CommandHandler:
         # Doesn't look like a command attempt at all (no leading
         # slash, or a leading slash on something shaped like a
         # path/fraction rather than a single command word). Let
-        # the agent handle it rather than risk hijacking an
+        # the runner handle it rather than risk hijacking an
         # ordinary message.
         if not _looks_like_a_command(command_name):
 
             _logger.debug(
-                "First token does not look like a command; passing to agent.",
+                "First token does not look like a command; passing to runner.",
                 extra={
                     "event": "command_handler_not_a_command",
                     "prompt": prompt,
@@ -203,7 +203,7 @@ class CommandHandler:
         command_input = CommandInput(
             prompt=prompt,
             last_answer=last_answer,
-            model=self.model,
+            provider=self.provider,
             tools=self.tools,
             columns=self.columns,
             context_length=context_length,

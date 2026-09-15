@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, cast
 
 import ollama
 
-from .config import OllamaConfig
+from ..config import ProviderConfig
 from .logging import ollama_logger
 from .message import OllamaMessage
 from .model import OllamaModel
@@ -29,7 +29,7 @@ _VALID_ROLES = {
 class OllamaClient:
     """Client responsible for communication with Ollama."""
 
-    def __init__(self, config: OllamaConfig) -> None:
+    def __init__(self, config: ProviderConfig) -> None:
         self.config = config
 
         # Resolved lazily on first request (see get_model_info /
@@ -349,3 +349,6 @@ class OllamaClient:
             converted.append(entry)
 
         return converted
+
+    def models(self) -> list[str]:
+        return [m.model for m in self._client.list()]

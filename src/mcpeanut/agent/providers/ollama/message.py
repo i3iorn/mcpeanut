@@ -18,7 +18,7 @@ class OllamaMessage:
 
     Satisfies the ProviderMessage protocol. Tool calls are held
     in the neutral shape, already carrying the ids this adapter
-    minted for them, so the agent loop never handles an
+    minted for them, so the runner loop never handles an
     Ollama-specific type.
     """
 

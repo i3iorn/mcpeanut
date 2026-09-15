@@ -13,7 +13,7 @@ import datetime
 # deadline") — it will confidently use its cutoff year instead.
 #
 # This lives in one place because it was previously inlined into
-# the plain agent loop alone, which left the three orchestration
+# the plain runner loop alone, which left the three orchestration
 # stages (planner, tool matcher, synthesizer) with no notion of
 # the current date at all: the same prompt answered correctly in
 # one mode and wrongly in the other.
@@ -24,7 +24,7 @@ def runtime_context() -> dict[str, str]:
     """The shared facts, as context keys.
 
     Returned as a mapping rather than pre-rendered text so the
-    plain agent loop can hand it to Conversation.add_context(),
+    plain runner loop can hand it to Conversation.add_context(),
     which is keyed and therefore replaces a previous value rather
     than accumulating a stale line per turn.
     """

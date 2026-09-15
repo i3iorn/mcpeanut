@@ -8,7 +8,7 @@
 # way regardless of which feature ends up reading it. In
 # particular, every LLM-related setting (which model, context
 # window, token limits, timeout) lives under `llm`, whether it's
-# used by the plain single-model agent or by one stage of the
+# used by the plain single-model runner or by one stage of the
 # orchestration pipeline — you never need to go hunting inside
 # an "orchestration" block to find a model setting.
 #
@@ -22,7 +22,7 @@
 #
 # Section index (all top-level keys in this file):
 #   llm              - every model / token / timeout setting
-#   agent_loop        - single-model agent loop limits
+#   agent_loop        - single-model runner loop limits
 #   pipeline          - orchestration harness control flow (non-LLM)
 #   tools             - MCP tool-call execution behavior (non-LLM)
 #   display           - terminal output formatting
@@ -37,7 +37,7 @@
 llm:
   # Seconds to wait for a response from the provider before
   # giving up.
-  # Shared by every role below (default agent loop and every
+  # Shared by every role below (default runner loop and every
   # orchestration stage).
   request_timeout: 120.0
 
@@ -48,7 +48,7 @@ llm:
   # Sampling temperature passed to the provider. null leaves the
   # provider's own default in place (Ollama's is 0.8); set a
   # value between 0.0 and 2.0 to make every request (the default
-  # agent loop and every orchestration stage) use it.
+  # runner loop and every orchestration stage) use it.
   # Lower temperatures give more consistent, lower-risk answers —
   # a sensible default for small local models doing tool calling.
   temperature: null
@@ -61,7 +61,7 @@ llm:
   retry_max_attempts: 3
   retry_base_delay: 1.0
 
-  # The plain single-model agent loop (used when --orchestrate
+  # The plain single-model runner loop (used when --orchestrate
   # is NOT passed), and the fallback model for any orchestration
   # role below left as "".
   default:
@@ -93,14 +93,14 @@ llm:
     max_output_tokens: 4096
 
 # ------------------------------------------------------------
-# agent_loop — limits specific to the plain single-model agent
+# agent_loop — limits specific to the plain single-model runner
 # loop (not used in --orchestrate mode; see `pipeline` for that).
 # ------------------------------------------------------------
 agent_loop:
   # Maximum model/tool round-trips before giving up on a request.
   max_iterations: 10
 
-  # Longest agent conversation (combined user/assistant/tool
+  # Longest runner conversation (combined user/assistant/tool
   # turns) kept in memory before the oldest turns are dropped.
   # Bounds memory and context growth on models with small
   # windows; history is pruned oldest-first without fail.
@@ -142,7 +142,7 @@ pipeline:
 
 # ------------------------------------------------------------
 # tools — MCP tool-call execution behavior, shared by the plain
-# agent loop and the orchestration pipeline: anything that goes
+# runner loop and the orchestration pipeline: anything that goes
 # through ToolExecutor or talks to an MCP server over stdio.
 # ------------------------------------------------------------
 tools:
@@ -181,8 +181,8 @@ display:
 # ------------------------------------------------------------
 # logging — app-wide structured FILE logging, for after-the-fact
 # investigation of failures. Always active, in both the plain
-# single-model agent loop and --orchestrate mode — every
-# component (CLI, agent loop, orchestrator, MCP client) logs
+# single-model runner loop and --orchestrate mode — every
+# component (CLI, runner loop, orchestrator, MCP client) logs
 # through this same "mcpeanut" logger (see applog.py), including
 # a full traceback for every unexpected exception it catches.
 # This never prints to the terminal — real-time terminal
@@ -213,7 +213,7 @@ logging:
 
 # ------------------------------------------------------------
 # system_prompt — the system prompt text for the plain
-# single-model agent loop.
+# single-model runner loop.
 # ------------------------------------------------------------
 system_prompt: |
   You are a tool-using AI assistant.

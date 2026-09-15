@@ -16,7 +16,7 @@ def mint_call_id(index: int) -> str:
     Ollama does not send tool-call ids, but the neutral message
     model requires them so that a result can be matched to the
     call it answers. Minting happens here, in the adapter,
-    rather than in the agent: an id the provider never saw is a
+    rather than in the runner: an id the provider never saw is a
     provider detail, and provider details do not belong in
     provider-neutral code.
 

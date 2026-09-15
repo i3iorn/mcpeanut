@@ -4,7 +4,7 @@ from typing import Any
 
 from mcpeanut.logging import get_logger
 
-_logger = get_logger("agent.ollama")
+_logger = get_logger("runner.ollama")
 
 
 def _extract_message(

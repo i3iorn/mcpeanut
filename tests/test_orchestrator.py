@@ -602,7 +602,7 @@ def test_training_examples_are_written_through_the_real_call_site(tmp_path):
 
 
 def test_every_stage_is_told_the_current_date(monkeypatch):
-    """Regression lock: only the plain agent loop injected the
+    """Regression lock: only the plain runner loop injected the
     current date. None of the three orchestration stages knew what
     day it was, so the same date-relative prompt ("this week",
     "how many days until ...") answered correctly in one mode and

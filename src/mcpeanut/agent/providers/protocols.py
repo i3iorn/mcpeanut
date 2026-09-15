@@ -3,7 +3,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from mcpeanut.agent.messages import ConversationMessage
+from mcpeanut.agent.messages import ConversationMessage, NeutralToolCall
+from mcpeanut.agent.providers.config import ProviderConfig
 from mcpeanut.agent.tools import ToolDefinition
 
 
@@ -11,7 +12,7 @@ from mcpeanut.agent.tools import ToolDefinition
 # The provider seam
 # ============================================================
 #
-# Two Protocols describe everything the agent and the
+# Two Protocols describe everything the runner and the
 # orchestration stages need from a model backend. Anything an
 # adapter exposes beyond these is its own business and must not
 # be reached for from provider-neutral code.
@@ -19,7 +20,7 @@ from mcpeanut.agent.tools import ToolDefinition
 # Neither Protocol is @runtime_checkable on purpose: a
 # structural isinstance() only checks that attributes exist, not
 # that they have the right signature, so it buys confidence it
-# cannot justify. The factory in mcpeanut.agent.providers is the
+# cannot justify. The factory in mcpeanut.runner.providers is the
 # enforcement point instead.
 #
 
@@ -28,7 +29,7 @@ class ProviderMessage(Protocol):
     """One assistant reply, as returned by a provider adapter.
 
     Adapters keep their own richer representation; this is the
-    part the agent loop is allowed to depend on.
+    part the runner loop is allowed to depend on.
     """
 
     @property
@@ -56,11 +57,16 @@ class ProviderMessage(Protocol):
 
 
 class ProviderClient(Protocol):
-    """A model backend the agent can talk to."""
+    """A model backend the runner can talk to."""
+
+    def __init__(self, config: ProviderConfig) -> None: ...
 
     @property
-    def model(self) -> str:
-        ...
+    def config(self) -> ProviderConfig: ...
+    @property
+    def model(self) -> str: ...
+    @property
+    def models(self) -> list[str]: ...
 
     def chat(
         self,

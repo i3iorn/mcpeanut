@@ -108,7 +108,7 @@ class Planner:
 
         `session_context`, when given, is a summary of earlier
         turns in the same interactive session — the orchestrator
-        has no persistent Conversation the way the plain agent
+        has no persistent Conversation the way the plain runner
         loop does, so without this every prompt is planned as if
         it were the first thing the user ever said.
         """

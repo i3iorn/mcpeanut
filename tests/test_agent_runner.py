@@ -54,7 +54,7 @@ def test_switch_model_updates_the_active_model():
 
     runner = build_runner()
 
-    runner.switch_model("model-b")
+    runner.switch_agent("model-b")
 
     assert runner.model == "model-b"
     assert runner.agent.provider.model == "model-b"
@@ -70,7 +70,7 @@ def test_switch_model_preserves_conversation_history():
     runner.agent.conversation.add_user("hello")
     before = runner.agent.conversation.messages
 
-    runner.switch_model("model-b")
+    runner.switch_agent("model-b")
 
     assert runner.agent.conversation.messages == before
 
@@ -83,7 +83,7 @@ def test_switch_model_is_refused_in_orchestrated_mode():
     runner = build_runner(orchestrator=object())
 
     with pytest.raises(ValueError, match="orchestrate"):
-        runner.switch_model("model-b")
+        runner.switch_agent("model-b")
 
     # The refused switch must not have changed anything.
     assert runner.model == "model-a"

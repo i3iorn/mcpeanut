@@ -119,7 +119,10 @@ class MCPClient:
                 f"\nStopping MCP server '{self.name}'..."
             )
 
-        self.transport.close()
+        try:
+            self.transport.close()
+        finally:
+            pass
 
     # --------------------------------------------------------
     # JSON-RPC

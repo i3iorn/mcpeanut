@@ -17,7 +17,7 @@ from .message_validation import validate_message
 from mcpeanut.logging import get_logger
 
 
-_logger = get_logger("agent-runner")
+_logger = get_logger("runner-runner")
 
 
 @dataclass(frozen=True)
@@ -32,7 +32,7 @@ class ConversationLimits:
 
 
 class Conversation:
-    """Provider-neutral conversation state maintained by an agent.
+    """Provider-neutral conversation state maintained by an runner.
 
     The system prompt is held as state, not as `_messages[0]`.
     Providers disagree about where it goes — Ollama and
@@ -43,11 +43,11 @@ class Conversation:
     means the truncation budget is a plain tail slice, with no
     special case to preserve system turns.
 
-    This class is for the agent loop, which is long-lived and
+    This class is for the runner loop, which is long-lived and
     has one system prompt. The orchestration stages keep their
     own short-lived lists instead, each with a different system
     prompt per stage; they share the builders in
-    `mcpeanut.agent.messages` rather than this container.
+    `mcpeanut.runner.messages` rather than this container.
     """
 
     def __init__(
@@ -197,7 +197,7 @@ class Conversation:
         """Append an already-serialized tool result.
 
         Serialization is intentionally handled outside
-        Conversation; see `agent.tools.serialize`.
+        Conversation; see `runner.tools.serialize`.
 
         `tool_call_id` correlates the result with the call that
         asked for it. Providers that require the correlation
@@ -226,7 +226,7 @@ class Conversation:
     def clear_history(self) -> None:
         """Drop the message history, keeping the system prompt.
 
-        Useful when the agent starts a fresh turn without
+        Useful when the runner starts a fresh turn without
         reconstructing the Conversation object.
         """
 

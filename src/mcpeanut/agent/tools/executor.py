@@ -10,7 +10,7 @@ from .registry import ToolRegistry
 from mcpeanut.logging import get_logger
 from ...mcp_client.server_manager import MCPServerManager
 
-_logger = get_logger("agent.executor")
+_logger = get_logger("runner.executor")
 
 
 class ToolExecutor:

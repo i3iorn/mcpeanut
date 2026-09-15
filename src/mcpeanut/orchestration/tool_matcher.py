@@ -30,7 +30,7 @@ def tool_matcher_system_prompt() -> str:
 
     Public because the evaluation harness replays recorded cases
     against this exact prompt: a copy there would silently drift
-    from what the agent really sends, and the eval would stop
+    from what the runner really sends, and the eval would stop
     measuring the thing being changed.
     """
 

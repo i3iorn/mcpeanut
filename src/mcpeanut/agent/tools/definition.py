@@ -62,7 +62,7 @@ class ToolDefinition:
 
         Rendering a tool into a particular provider's schema is
         that provider adapter's job — see, for Ollama,
-        `agent.providers.ollama_client.tools.to_ollama_tools`.
+        `runner.providers.ollama_client.tools.to_ollama_tools`.
         """
 
         return {

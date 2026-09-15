@@ -207,7 +207,7 @@ def _run_case(
 
     # Only the first call is scored: the matcher is single-shot by
     # design and executes only the first proposed call, so scoring
-    # any other would measure something the agent never runs.
+    # any other would measure something the runner never runs.
     call = response.tool_calls[0]
 
     return CaseOutcome(

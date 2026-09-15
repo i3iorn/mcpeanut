@@ -34,7 +34,7 @@ def _require(section: dict[str, Any], key: str, section_name: str) -> Any:
 
 
 # ============================================================
-# LLM / agent loop / display / system prompt
+# LLM / runner loop / display / system prompt
 # ============================================================
 
 DEFAULT_PROVIDER: str = _require(_LLM, "provider", "llm")
@@ -81,7 +81,7 @@ SYSTEM_PROMPT: str = _require(_RAW, "system_prompt", "").strip()
 # Tool-call execution behavior
 # ============================================================
 #
-# Shared by the plain agent loop and the orchestration
+# Shared by the plain runner loop and the orchestration
 # pipeline: anything that goes through ToolExecutor or talks to
 # an MCP server over stdio.
 #

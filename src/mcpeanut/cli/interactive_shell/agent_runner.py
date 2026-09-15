@@ -1,6 +1,4 @@
-from mcpeanut.agent import Agent, ToolRegistry
-from mcpeanut.agent.config import AgentConfig
-from mcpeanut.agent.providers import ModelSettings, create_provider
+from mcpeanut.agent import Agent, ToolRegistry, AgentConfig, ModelSettings, create_provider
 from mcpeanut.config import ServerConfig
 from mcpeanut.logging import get_logger
 from mcpeanut.mcp_client.server_manager import MCPServerManager
@@ -12,50 +10,26 @@ _logger = get_logger("interactive_shell.agent_runner")
 class AgentRunner:
     def __init__(
         self,
-        model: str,
+        agent: Agent,
         mcp: MCPServerManager,
-        tools: ToolRegistry,
         max_iterations: int,
         context_length: int,
         max_output_tokens: int,
         orchestrator: Orchestrator | None,
-        provider: str,
     ):
-        self.model = model
         self.mcp = mcp
-        self.tools = tools
         self.max_iterations = max_iterations
         self.context_length = context_length
         self.max_output_tokens = max_output_tokens
         self.orchestrator = orchestrator
-        self.provider = provider
-
-        self.agent = self._build_agent(model)
+        self.agent = agent
 
         # The orchestrator has no persistent Conversation the way
-        # the plain agent loop does — Orchestrator.run() builds a
+        # the plain runner loop does — Orchestrator.run() builds a
         # fresh RunContext per call — so without this, every prompt
         # in an --orchestrate interactive session is planned as if
         # it were the first thing the user ever said.
         self._turn_history: list[tuple[str, str]] = []
-
-    def _build_agent(self, model: str) -> Agent:
-
-        model_provider = create_provider(
-            self.provider,
-            ModelSettings(
-                model=model,
-                context_length=self.context_length,
-                max_output_tokens=self.max_output_tokens,
-            ),
-        )
-
-        return Agent(
-            provider=model_provider,
-            tools=self.tools,
-            mcp=self.mcp,
-            config=AgentConfig(max_iterations=self.max_iterations),
-        )
 
     def reload_servers(self, configs: list[ServerConfig]) -> list[tuple[str, str]]:
         """
@@ -63,7 +37,7 @@ class AgentRunner:
 
         Swaps the manager's server configuration, starts the freshly
         created clients, and rebuilds the tool registries held by
-        the plain agent loop, its executor, and the orchestrator's
+        the plain runner loop, its executor, and the orchestrator's
         stages from whatever tools the new servers expose. The
         ongoing conversation history is preserved. Returns the list
         of (server_name, error) pairs for servers that failed to
@@ -97,9 +71,9 @@ class AgentRunner:
 
         return failures
 
-    def switch_model(self, new_model: str) -> None:
+    def switch_agent(self, agent: Agent) -> None:
         """
-        Point the plain-agent loop at a different model.
+        Point the plain-runner loop at a different model.
 
         Not supported in orchestrated mode: the orchestrator builds
         up to three separate provider clients (planner, tool
@@ -118,20 +92,16 @@ class AgentRunner:
                 "mode: the planner, tool matcher, and synthesizer "
                 "each use their own model."
             )
+        prev_agent = self.agent
+        self.agent = agent
 
-        previous_model = self.model
-        new_agent = self._build_agent(new_model)
-        new_agent.conversation = self.agent.conversation
-
-        self.agent = new_agent
-        self.model = new_model
 
         _logger.info(
             "Switched model.",
             extra={
                 "event": "model_switched",
-                "previous_model": previous_model,
-                "new_model": new_model,
+                "previous_model": prev_agent.provider.model,
+                "new_model": self.agent.provider.model,
             },
         )
 

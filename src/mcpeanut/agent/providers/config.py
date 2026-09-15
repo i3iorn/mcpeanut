@@ -2,15 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mcpeanut.config import (
-    DEFAULT_REQUEST_TIMEOUT,
-    DEFAULT_RETRY_BASE_DELAY,
-    DEFAULT_RETRY_MAX_ATTEMPTS,
-)
+from mcpeanut.config import DEFAULT_REQUEST_TIMEOUT, DEFAULT_RETRY_MAX_ATTEMPTS, DEFAULT_RETRY_BASE_DELAY
 
 
 @dataclass(frozen=True, slots=True)
-class OllamaConfig:
+class ProviderConfig:
     """Configuration for an Ollama client."""
 
     model: str

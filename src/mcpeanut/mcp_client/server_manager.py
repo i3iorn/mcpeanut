@@ -26,6 +26,7 @@ class MCPServerManager:
 
     def __init__(self) -> None:
         self._tool_owners: dict[str, _ToolOwner] = {}
+        self._failed_servers: set[str] = set()
 
     def load_servers(self, configs: list[ServerConfig]):
         if not configs:
@@ -52,6 +53,11 @@ class MCPServerManager:
             for config in configs
         }
 
+        # A reload also resets which servers we believe healthy:
+        # the failed set described the old configuration's clients,
+        # which no longer exist.
+        self._failed_servers = set()
+
     # --------------------------------------------------------
     # Introspection
     # --------------------------------------------------------
@@ -64,8 +70,16 @@ class MCPServerManager:
     # Lifecycle
     # --------------------------------------------------------
 
-    def start(self) -> None:
-        """Start every configured server and perform its handshake."""
+    def start(self) -> list[tuple[str, str]]:
+        """Start every configured server and perform its handshake.
+
+        A server that fails to start is logged and excluded from
+        further use, but does not abort the remaining servers: one
+        broken binary in a servers file should not take down the
+        tools of every other server. Returns a list of
+        (server_name, error) pairs for the servers that did not
+        start; it is empty when every server started cleanly.
+        """
 
         _logger.info(
             "Starting MCP servers.",
@@ -75,6 +89,8 @@ class MCPServerManager:
             },
         )
 
+        failures: list[tuple[str, str]] = []
+
         for name, client in self._clients.items():
 
             try:
@@ -83,23 +99,44 @@ class MCPServerManager:
 
             except Exception as exc:
 
+                self._failed_servers.add(name)
+                failures.append((name, str(exc)))
+
                 _logger.exception(
-                    "Failed to call/initialize MCP server '%s'", name
+                    "Failed to start/initialize MCP server '%s'", name
                 )
 
-                raise RuntimeError(
-                    f"Failed to call MCP server '{name}': {exc}"
-                ) from exc
+                print(
+                    f"Warning: MCP server '{name}' failed to start "
+                    f"({exc}); its tools will be unavailable.",
+                    file=sys.stderr,
+                )
+
+                continue
 
             _logger.debug(
                 "MCP server started.",
                 extra={"event": "mcp_server_started", "server_name": name},
             )
 
+        if failures:
+            _logger.error(
+                "Some MCP servers failed to start.",
+                extra={
+                    "event": "mcp_servers_start_failed",
+                    "failures": failures,
+                },
+            )
+
+        return failures
+
     def close(self, *, verbose: bool = True) -> None:
         """Stop every configured server, best-effort."""
 
         for client in self._clients.values():
+
+            if client.name in self._failed_servers:
+                continue
 
             try:
                 client.close(verbose=verbose)
@@ -130,6 +167,9 @@ class MCPServerManager:
         aggregated: list[dict[str, Any]] = []
 
         for server_name, client in self._clients.items():
+
+            if server_name in self._failed_servers:
+                continue
 
             for raw_tool in client.list_tools():
 

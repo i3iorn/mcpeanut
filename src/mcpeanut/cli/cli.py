@@ -282,5 +282,18 @@ def main() -> int:
         return 1
 
     finally:
-
-        mcp.close(verbose=args.verbosity > 0)
+        try:
+            _logger.info(
+                "Shutting down MCP servers.",
+                extra={"event": "mcp_shutdown_start"},
+            )
+            mcp.close(verbose=args.verbosity > 0)
+            _logger.info(
+                "MCP servers stopped.",
+                extra={"event": "mcp_shutdown_complete"},
+            )
+        except Exception as exc:
+            _logger.warning(
+                "MCP shutdown error (ignored): %s", exc,
+                extra={"event": "mcp_shutdown_error", "error": str(exc)},
+            )

@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mcpeanut.config import DEFAULT_REQUEST_TIMEOUT, DEFAULT_RETRY_MAX_ATTEMPTS, DEFAULT_RETRY_BASE_DELAY
+from mcpeanut.config import (
+    DEFAULT_REQUEST_TIMEOUT,
+    DEFAULT_RETRY_MAX_ATTEMPTS,
+    DEFAULT_RETRY_BASE_DELAY,
+)
 
 
 @dataclass(frozen=True, slots=True)

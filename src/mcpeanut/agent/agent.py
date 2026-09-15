@@ -8,9 +8,6 @@ from .providers import ProviderMessage, ProviderClient
 from .config import AgentConfig
 from .conversation import Conversation
 from .tool_runner import ToolRunner
-from functools import lru_cache
-import json
-
 from .runtime_context import runtime_context
 
 _logger = get_logger("runner-runner")
@@ -38,38 +35,12 @@ class Agent:
 
         self.tool_runner = ToolRunner(self.executor)
 
-        # Cache identical chat prompts to avoid redundant LLM calls.
-        original_chat = self.provider.chat
-
-        @lru_cache(maxsize=32)
-        def _cached_chat(
-            messages_json: str,
-            tools_json: str,
-            system_json: str | None,
-        ) -> ProviderMessage:
-            return original_chat(
-                messages=json.loads(messages_json),
-                tools=json.loads(tools_json),
-                system=system_json,
-            )
-
-        def chat_wrapper(
-            messages, tools=(), system=None
-        ) -> ProviderMessage:
-            return _cached_chat(
-                json.dumps(messages, sort_keys=True),
-                json.dumps(tools, sort_keys=True),
-                system,
-            )
-
-        self.provider.chat = chat_wrapper
-
         _logger.debug(
             "Agent initialized.",
             extra={
                 "event": "agent_initialized",
                 "model": provider.model,
-                "tool_count": len(self.executor.registry.tools),
+                "tool_count": len(self.get_registered_tools()),
                 "max_iterations": self.config.max_iterations,
             },
         )
@@ -88,6 +59,22 @@ class Agent:
             config=self.config,
             executor=self.executor,
         )
+
+    def get_model_name(self) -> str:
+        """Return the configured model name."""
+        return self.provider.model
+
+    def get_registered_tools(self) -> tuple:
+        """Return the registered tool definitions."""
+        return tuple(v for k, v in self.executor.registry.tools.items())
+
+    def get_tool_registry(self):
+        """Return the tool registry instance."""
+        return self.executor.registry
+
+    def update_registry(self, registry) -> None:
+        """Replace the tool registry (e.g. after server reload)."""
+        self.executor.registry = registry
 
     def run(
         self,
@@ -150,10 +137,14 @@ class Agent:
         except Exception as exc:
 
             _logger.exception(
-                "Agent run failed with unexpected exception.",
+                "Agent run failed (model=%s): %s",
+                self.get_model_name(),
+                exc,
                 extra={
                     "event": "agent_run_failed",
+                    "model": self.get_model_name(),
                     "error": str(exc),
+                    "prompt_preview": prompt[:200],
                 },
             )
 
@@ -288,14 +279,15 @@ class Agent:
 
         output.verbosity(2,
             f"Sending {len(self.conversation.messages)} message(s) "
-            f"to '{self.provider.model}'."
+            f"to '{self.get_model_name()}'."
         )
+        last_msg = self.conversation.messages[-1] if self.conversation.messages else "(none)"
         output.verbosity(3,
             f"Last message: "
-            f"{self.conversation.messages[-1]}"
+            f"{last_msg}"
         )
         output.verbosity(3,
-            f"Offering {len(self.executor.registry.tools)} tool schema(s)."
+            f"Offering {len(self.get_registered_tools())} tool schema(s)."
         )
 
         _logger.debug(
@@ -303,14 +295,14 @@ class Agent:
             extra={
                 "event": "agent_model_request",
                 "message_count": len(self.conversation.messages),
-                "model": self.provider.model,
-                "tool_schema_count": len(self.executor.registry.tools),
+                "model": self.get_model_name(),
+                "tool_schema_count": len(self.get_registered_tools()),
             },
         )
 
         response = self.provider.chat(
             messages=self.conversation.messages,
-            tools=tuple(v for k, v in self.executor.registry.tools.items()),
+            tools=self.get_registered_tools(),
             system=self.conversation.system_prompt,
         )
 

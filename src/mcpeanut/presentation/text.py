@@ -107,28 +107,42 @@ class TerminalText:
         if subsequent_indent is None:
             subsequent_indent = indent
 
-        # Keep the common case simple.
+        # Keep the common case simple, but preserve line breaks.
         if not _ANSI_RE.search(text):
-            return textwrap.wrap(
-                text,
-                width=width,
-                initial_indent=indent,
-                subsequent_indent=subsequent_indent,
+            lines = text.splitlines(keepends=True)
+            result: list[str] = []
+            for raw_line in lines:
+                # Remove any embedded newlines for wrapping, but keep paragraph structure.
+                content = raw_line.rstrip("\n\r")
+                wrapped = textwrap.wrap(
+                    content,
+                    width=width,
+                    initial_indent=indent if result == [] else subsequent_indent,
+                    subsequent_indent=subsequent_indent,
+                    break_long_words=False,
+                    break_on_hyphens=False,
+                    replace_whitespace=False,
+                ) or [""]
+                result.extend(wrapped)
+            if result == []:
+                result = [""]
+            return result
+
+        # ANSI-aware fallback: split by visible lines, wrap each.
+        visible = self.strip_ansi(text)
+        raw_lines = text.splitlines(keepends=True)
+        result: list[str] = []
+        for raw_line in raw_lines:
+            visible_line = self.strip_ansi(raw_line)
+            plain_lines = textwrap.wrap(
+                visible_line,
+                width=max(1, width),
                 break_long_words=False,
                 break_on_hyphens=False,
+                replace_whitespace=False,
             ) or [""]
-
-        # ANSI-aware fallback.
-        visible = self.strip_ansi(text)
-
-        plain_lines = textwrap.wrap(
-            visible,
-            width=max(1, width),
-            break_long_words=False,
-            break_on_hyphens=False,
-        ) or [""]
-
-        return self._restore_ansi(text, plain_lines)
+            result.extend(self._restore_ansi(raw_line, plain_lines))
+        return result or [""]
 
     def _restore_ansi(
         self,
@@ -180,4 +194,27 @@ class TerminalText:
         return result
 
     def clean(self, text: object) -> str:
-        return " ".join(str(text).split())
+        raw = str(text)
+        # Preserve line breaks and list formatting; clean whitespace per line.
+        lines = raw.splitlines()
+        cleaned_lines = []
+        for line in lines:
+            stripped = line.strip()
+            # Keep empty lines as paragraph breaks; collapse multiple spaces.
+            cleaned_line = " ".join(stripped.split()) if stripped else ""
+            cleaned_lines.append(cleaned_line)
+        # Filter out excessive consecutive empty lines but keep single breaks.
+        result: list[str] = []
+        prev_empty = False
+        for line in cleaned_lines:
+            is_empty = line == ""
+            if is_empty and prev_empty:
+                continue
+            result.append(line)
+            prev_empty = is_empty
+        # Trim leading/trailing blank lines.
+        while result and result[0] == "":
+            result.pop(0)
+        while result and result[-1] == "":
+            result.pop()
+        return "\n".join(result)

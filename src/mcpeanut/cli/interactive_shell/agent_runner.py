@@ -52,8 +52,8 @@ class AgentRunner:
         )
 
         self.tools = refreshed
-        self.agent.tools = refreshed
-        self.agent.executor.registry = refreshed
+        # removed direct mutation
+        self.agent.update_registry(refreshed)
 
         if self.orchestrator is not None:
             self.orchestrator.tools = refreshed
@@ -100,8 +100,8 @@ class AgentRunner:
             "Switched model.",
             extra={
                 "event": "model_switched",
-                "previous_model": prev_agent.provider.model,
-                "new_model": self.agent.provider.model,
+                "previous_model": prev_agent.get_model_name(),
+                "new_model": self.agent.get_model_name(),
             },
         )
 

@@ -13,17 +13,37 @@ class FakeAgentRunner:
 
     def __init__(self):
         self.model = "model-a"
+        self.agent = self  # facade compatibility
         self.context_length = 1024
         self.max_output_tokens = 256
         self.switch_calls: list[str] = []
         self.raise_on_switch: Exception | None = None
         self.raise_on_run: Exception | None = None
 
-    def switch_model(self, new_model: str) -> None:
-        self.switch_calls.append(new_model)
-        if self.raise_on_switch is not None:
+    def with_new_model(self, requested_model: str):
+        new_agent = FakeAgentRunner()
+        new_agent.model = requested_model
+        new_agent.agent = new_agent
+        return new_agent
+
+    def switch_agent(self, agent) -> None:
+        if hasattr(self, 'raise_on_switch') and self.raise_on_switch is not None:
             raise self.raise_on_switch
-        self.model = new_model
+        if hasattr(agent, 'model'):
+            self.switch_calls.append(agent.model)
+            self.model = agent.model
+
+    def get_model_name(self) -> str:
+        return self.model
+
+    def get_registered_tools(self) -> tuple:
+        return ()
+
+    def get_tool_registry(self):
+        return None
+
+    def update_registry(self, registry) -> None:
+        pass
 
     def run(self, prompt: str) -> str:
         if self.raise_on_run is not None:

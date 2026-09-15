@@ -3,8 +3,7 @@ from __future__ import annotations
 from .agent import Agent
 from .config import AgentConfig
 from .providers import ModelSettings, create_provider
-from .tools import ToolRegistry, ToolExecutor
-from ..mcp_client.server_manager import MCPServerManager
+from .tools import ToolExecutor
 
 
 def run_agent(

@@ -36,6 +36,8 @@ class Box:
         ]
 
         for value in content:
+            if not isinstance(value, str):
+                value = str(value)
             value = self._align(value, inner_width, align)
 
             lines.append(

@@ -63,8 +63,8 @@ class InteractiveSession:
     def run(self) -> None:
         if self.show_banner:
             output.banner(
-                model=self.runner.agent.provider.model,
-                tools=self.runner.agent.executor.registry.tools,
+                model=self.runner.agent.get_model_name(),
+                tools=self.runner.agent.get_registered_tools(),
                 width=self.columns,
                 context_length=self.runner.context_length,
                 max_output_tokens=self.runner.max_output_tokens,

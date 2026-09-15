@@ -107,30 +107,25 @@ class StdioTransport:
                 exc_info=True,
             )
 
+        # Terminate quickly and join the reader first to avoid
+        # hang when stdout is still open.
         try:
-            self.process.terminate()
-            self.process.wait(timeout=3)
+            self.process.kill()
         except Exception:
-            _logger.debug(
-                "terminate() failed for pid=%s, escalating to kill()",
-                self.process.pid,
-                exc_info=True,
-            )
-            try:
-                self.process.kill()
-                self.process.wait(timeout=3)
-            except Exception:
-                _logger.warning(
-                    "Unable to kill MCP server process pid=%s "
-                    "(possible zombie process)",
-                    self.process.pid,
-                    exc_info=True,
-                )
+            pass
+
+        if self._reader_thread is not None:
+            self._reader_thread.join(timeout=2)
+
+        try:
+            self.process.wait(timeout=2)
+        except Exception:
+            pass
 
         self.process = None
 
         if self._reader_thread is not None:
-            self._reader_thread.join(timeout=3)
+            self._reader_thread.join(timeout=1)
             self._reader_thread = None
 
     # ----------------------------------------------------

@@ -129,7 +129,6 @@ class TerminalText:
             return result
 
         # ANSI-aware fallback: split by visible lines, wrap each.
-        visible = self.strip_ansi(text)
         raw_lines = text.splitlines(keepends=True)
         result: list[str] = []
         for raw_line in raw_lines:
@@ -237,7 +236,6 @@ class TerminalText:
             list_match = re.match(r"^(\s*)([-*•]|\d+\.?)\s+(.+)$", stripped)
             if list_match:
                 indent = list_match.group(1) or ""
-                marker = list_match.group(2)
                 text_part = list_match.group(3)
                 result_lines.append(indent + "• " + text_part)
                 continue

@@ -1,12 +1,12 @@
 # Hook Engine
 
-A modular, capability‑aware, sandboxed hook system designed for high‑performance event dispatch, safe listener execution, and fine‑grained lifecycle control.
-The engine supports synchronous and asynchronous listeners, routing, state‑diff propagation, throttling, cooldowns, TTL, memory, and execution auditing.
+A modular, capability-aware, sandboxed hook system designed for high-performance event dispatch, safe listener execution, and fine-grained lifecycle control.
+The engine supports synchronous and asynchronous listeners, routing, state-diff propagation, throttling, cooldowns, TTL, memory, and execution auditing.
 
 ## Features
 
 - Modular architecture — each responsibility lives in its own module
-- SafeContext sandbox — listeners only see what they’re allowed to
+- SafeContext sandbox — listeners only see what they're allowed to
 - Listener capabilities — restrict access to state, payload, metadata
 - Lifecycle control — once, per_session, persistent
 - Throttling & cooldowns — prevent runaway listeners
@@ -14,14 +14,14 @@ The engine supports synchronous and asynchronous listeners, routing, state‑dif
 - Shadow mode — run listeners without affecting output
 - Routing — listeners can return structured results
 - State diffs — listeners can propose state updates
-- Memory — small persistent per‑listener memory
-- Audit trail — per‑listener timing and error tracking
+- Memory — small persistent per-listener memory
+- Audit trail — per-listener timing and error tracking
 - Async support — asyncio or background loop fallback
 
 ## Folder Structure
 
-```bash
-hook_engine/
+```
+hooks/
   model/ - HookContext, HookSpec, ListenerSpec, ListenerCapabilities
   registry/ - HookRegistry, ListenerRegistry
   core/ - HookEngine, RecursionGuard
@@ -34,23 +34,23 @@ hook_engine/
 Each module is small, predictable, and testable.
 
 ## Usage
+
 ### Register hooks
 ```python
-from hook_engine.api.public import HOOKS
-from hook_engine.model.context import HookSpec
+from mcpeanut.hooks import HOOKS, HookSpec
 
 HOOKS.register_hook(HookSpec(
     name="on_event",
     location="system:event"
 ))
 ```
+
 ### Register listeners
 ```python
-from hook_engine.api.public import LISTENERS
-from hook_engine.model.listener import ListenerSpec
+from mcpeanut.hooks import LISTENERS, ListenerSpec
 
 def my_listener(ctx):
-return {"route": "log", "message": "Hello"}
+    return {"route": "log", "message": "Hello"}
 
 LISTENERS.add_listener("on_event", ListenerSpec(
     name="logger",
@@ -59,12 +59,12 @@ LISTENERS.add_listener("on_event", ListenerSpec(
 ```
 
 ### Fire a hook
-````python
-from hook_engine.api.public import HOOK
-from hook_engine.model.context import HookRequest
+```python
+from mcpeanut.hooks import HOOK, HookRequest
 
 result = HOOK(HookRequest(hook_name="on_event"))
-````
+```
+
 ### Output Format
 
 A hook invocation returns:
@@ -80,7 +80,8 @@ A hook invocation returns:
 - Predictability — strict recursion guards and execution limits
 - Observability — full audit trail for debugging
 - Extensibility — easy to add new policies, lifecycles, or routing modes
-- Performance — minimal overhead, async‑aware, thread‑safe
+- Performance — minimal overhead, async-aware, thread-safe
+
 ## License
 
 APACHE 2.0

@@ -252,8 +252,6 @@ model_command = InteractiveCommand(
 # ----------------------------------------------------------------------
 
 def models_fn(command_input: CommandInput) -> CommandResult:
-    available_models = command_input.get("models")
-
     return CommandResult(
         handled=True,
     )

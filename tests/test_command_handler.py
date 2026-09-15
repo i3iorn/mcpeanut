@@ -3,13 +3,24 @@ from __future__ import annotations
 from mcpeanut.agent.tools import ToolRegistry
 from mcpeanut.cli.interactive_shell.command_handler import CommandHandler
 
-from fakes import tool_def
+from fakes import FakeProvider, tool_def
 
 
 def build_handler() -> CommandHandler:
+    from mcpeanut.agent.providers import create_provider
+    from mcpeanut.agent.providers.settings import ModelSettings
+
+    provider = create_provider(
+        "ollama",
+        ModelSettings(
+            model="model-a",
+            context_length=1024,
+            max_output_tokens=256,
+        ),
+    )
 
     return CommandHandler(
-        model="model-a",
+        provider=provider,
         tools=ToolRegistry([tool_def("search")]),
         columns=80,
         show_banner=False,

@@ -60,6 +60,9 @@ class FakeAgentRunner:
     def update_registry(self, registry) -> None:
         pass
 
+    def reload_servers(self, configs: list) -> list:
+        return self.mcp.load_servers(configs) or []
+
     def run(self, prompt: str) -> str:
         if self.raise_on_run is not None:
             raise self.raise_on_run

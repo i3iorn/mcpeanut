@@ -13,10 +13,13 @@ class RecordingSink:
 
 
 def build_input(**overrides) -> CommandInput:
+    from mcpeanut.agent.providers import create_provider
+    from mcpeanut.agent.providers.settings import ModelSettings
+
     defaults = dict(
         prompt="/feedback",
         last_answer="the previous answer",
-        model="model-a",
+        provider=create_provider("ollama", ModelSettings(model="model-a", context_length=1024, max_output_tokens=256)),
         tools=None,
         columns=80,
         context_length=1024,

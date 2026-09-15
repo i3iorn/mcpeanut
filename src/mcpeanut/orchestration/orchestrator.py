@@ -5,7 +5,7 @@ from collections.abc import Callable
 from ..agent.providers import ModelSettings, create_provider
 from ..agent.tools import ToolExecutor, ToolRegistry
 from ..config import DEFAULT_PROVIDER, OrchestrationConfig
-from ..logging import get_logger, get_run_id, run_context
+from ..logging import get_logger, run_context
 from ..mcp_client.server_manager import MCPServerManager
 from ..presentation import output
 

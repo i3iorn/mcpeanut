@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from .config import ASSISTANT_ROLE, SYSTEM_ROLE, TOOL_ROLE, USER_ROLE
 from .messages import ConversationMessage
 

@@ -4,7 +4,6 @@ from .command_handler import CommandHandler
 from .agent_runner import AgentRunner
 from .commands import COMMAND_REGISTRY, CommandResult
 from mcpeanut.presentation import output
-from ...agent import Agent
 from ...logging import get_logger
 
 _logger = get_logger(__name__)

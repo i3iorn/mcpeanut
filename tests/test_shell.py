@@ -7,11 +7,17 @@ from fakes import FakeMCP
 
 
 def build_call_kwargs(**overrides):
+    from mcpeanut.agent.tools import ToolExecutor
+
+    mcp = FakeMCP()
+    registry = ToolRegistry([])
+    executor = ToolExecutor(mcp=mcp, registry=registry)
 
     kwargs = dict(
         model="model-a",
-        mcp=FakeMCP(),
-        tools=ToolRegistry([]),
+        mcp=mcp,
+        executor=executor,
+        tools=registry,
         max_iterations=5,
         context_length=1024,
         max_output_tokens=256,

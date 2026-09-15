@@ -5,7 +5,7 @@ import datetime
 from mcpeanut.agent.agent import Agent
 from mcpeanut.agent.config import AgentConfig, ASSISTANT_ROLE, TOOL_ROLE
 from mcpeanut.agent.messages import NeutralToolCall
-from mcpeanut.agent.tools import ToolRegistry
+from mcpeanut.agent.tools import ToolRegistry, ToolExecutor
 
 from fakes import FakeMCP, FakeMessage, FakeProvider, text_result, tool_def
 
@@ -21,10 +21,11 @@ def build_agent(replies, *, tools=("search",), max_iterations=5, results=None):
         else {name: text_result(f"{name} ran") for name in tools}
     )
 
+    executor = ToolExecutor(mcp=mcp, registry=registry)
+
     agent = Agent(
         provider=provider,
-        tools=registry,
-        mcp=mcp,
+        executor=executor,
         config=AgentConfig(max_iterations=max_iterations),
     )
 
@@ -263,10 +264,13 @@ def test_a_transient_tool_failure_does_not_permanently_block_a_later_retry():
     registry = ToolRegistry([tool_def("search")])
     mcp = FlakyThenHealthyMCP()
 
+    registry = ToolRegistry([tool_def("search")])
+    mcp = FlakyThenHealthyMCP()
+    executor = ToolExecutor(mcp=mcp, registry=registry)
+
     agent = Agent(
         provider=provider,
-        tools=registry,
-        mcp=mcp,
+        executor=executor,
         config=AgentConfig(max_iterations=5),
     )
 

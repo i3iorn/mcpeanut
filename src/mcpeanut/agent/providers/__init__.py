@@ -46,7 +46,7 @@ ProviderFactory = Callable[[ModelSettings], ProviderClient]
 def _load_ollama() -> ProviderFactory:
 
     try:
-        from .ollama_client import OllamaClient, OllamaConfig
+        from .ollama import OllamaClient, OllamaConfig
 
     except ImportError as exc:
         raise ProviderNotAvailableError(
@@ -69,9 +69,38 @@ def _load_ollama() -> ProviderFactory:
 
     return build
 
+def _load_llama_cpp() -> ProviderFactory:
+
+    try:
+        from .llama_cpp import LlamaCppClient, LlamaCppConfig
+
+    except ImportError as exc:
+        raise ProviderNotAvailableError(
+            "Provider 'ollama' needs the 'ollama' package: "
+            "pip install ollama"
+        ) from exc
+
+    def build(settings: ModelSettings) -> ProviderClient:
+        return LlamaCppClient(
+            LlamaCppConfig(
+                model=settings.model,
+                context_length=settings.context_length,
+                max_output_tokens=settings.max_output_tokens,
+                request_timeout=settings.request_timeout,
+                temperature=settings.temperature,
+                retry_max_attempts=settings.retry_max_attempts,
+                retry_base_delay=settings.retry_base_delay,
+            )
+        )
+
+    return build
+
+
+
 
 _LOADERS: dict[str, Callable[[], ProviderFactory]] = {
     "ollama": _load_ollama,
+    "llama.cpp": _load_llama_cpp
 }
 
 

@@ -60,7 +60,7 @@ def test_missing_sdk_is_reported_as_unavailable(monkeypatch):
     """
 
     for name in list(sys.modules):
-        if name.startswith("mcpeanut.runner.providers.ollama_client"):
+        if name.startswith("mcpeanut.agent.providers.ollama"):
             monkeypatch.delitem(sys.modules, name)
 
     monkeypatch.setitem(sys.modules, "ollama", None)

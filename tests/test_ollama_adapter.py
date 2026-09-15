@@ -163,7 +163,7 @@ def _stub_show(monkeypatch) -> None:
     """Keep model-metadata lookup off the network in chat tests."""
 
     monkeypatch.setattr(
-        "mcpeanut.runner.providers.ollama_client.model.ollama.show",
+        "mcpeanut.agent.providers.ollama.client.ollama.show",
         lambda name: {},
     )
 
@@ -191,7 +191,7 @@ def test_chat_retries_transient_failures_then_succeeds(monkeypatch):
 
     monkeypatch.setattr(client._client, "chat", flaky_chat)
     monkeypatch.setattr(
-        "mcpeanut.runner.providers.ollama_client.retry.time.sleep",
+        "mcpeanut.agent.providers.ollama.retry.time.sleep",
         lambda _s: None,
     )
 
@@ -222,7 +222,7 @@ def test_chat_does_not_retry_an_application_error(monkeypatch):
 
     monkeypatch.setattr(client._client, "chat", failing_chat)
     monkeypatch.setattr(
-        "mcpeanut.runner.providers.ollama_client.retry.time.sleep",
+        "mcpeanut.agent.providers.ollama.retry.time.sleep",
         lambda _s: None,
     )
 
@@ -253,7 +253,7 @@ def test_retry_exhaustion_raises_the_last_error(monkeypatch):
 
     monkeypatch.setattr(client._client, "chat", always_busy)
     monkeypatch.setattr(
-        "mcpeanut.runner.providers.ollama_client.retry.time.sleep",
+        "mcpeanut.agent.providers.ollama.retry.time.sleep",
         lambda _s: None,
     )
 
@@ -289,7 +289,7 @@ def test_num_ctx_is_clamped_to_the_models_context_length(monkeypatch):
         }
 
     monkeypatch.setattr(
-        "mcpeanut.runner.providers.ollama_client.model.ollama.show",
+        "mcpeanut.agent.providers.ollama.client.ollama.show",
         fake_show,
     )
 
@@ -321,7 +321,7 @@ def test_num_ctx_keeps_configured_value_when_metadata_hides_it(monkeypatch):
         return {}
 
     monkeypatch.setattr(
-        "mcpeanut.runner.providers.ollama_client.model.ollama.show",
+        "mcpeanut.agent.providers.ollama.client.ollama.show",
         fake_show,
     )
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from mcpeanut.agent.tools import ToolRegistry
 from mcpeanut.cli.interactive_shell.command_handler import CommandHandler
 
-from fakes import FakeProvider, tool_def
+from fakes import tool_def
 
 
 def build_handler() -> CommandHandler:

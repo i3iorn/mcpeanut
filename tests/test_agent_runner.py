@@ -6,8 +6,6 @@ import pytest
 
 from mcpeanut.agent.agent import Agent
 from mcpeanut.agent.config import AgentConfig
-from mcpeanut.agent.providers import create_provider
-from mcpeanut.agent.providers.config import ProviderConfig
 from mcpeanut.agent.tools import ToolRegistry, ToolExecutor
 from mcpeanut.cli.interactive_shell.agent_runner import AgentRunner
 

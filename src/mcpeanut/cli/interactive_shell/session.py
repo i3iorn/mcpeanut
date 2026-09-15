@@ -198,7 +198,19 @@ class InteractiveSession:
 
         server_configs = result.state.get("reload_servers")
         if server_configs is not None:
-            self.agent.mcp.load_servers(server_configs)
+            try:
+                failures = self.agent.reload_servers(server_configs)
+            except Exception as exc:
+                _logger.warning(
+                    "Server reload failed.",
+                    extra={"event": "mcp_reload_failed", "error": str(exc)},
+                )
+                output.error(f"Reload failed: {exc}")
+            else:
+                if failures:
+                    for name, error in failures:
+                        output.error(f"Server '{name}' failed to reload: {error}")
+                output.success("Reloaded server configuration.")
 
     def _render_message(self, result: CommandResult) -> None:
         """

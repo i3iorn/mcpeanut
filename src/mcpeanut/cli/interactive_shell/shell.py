@@ -1,7 +1,9 @@
+from urlps import URL
+
 from mcpeanut.agent.tools import ToolRegistry
 from .agent_runner import AgentRunner
 from .command_handler import CommandHandler
-from .ntfy import NtfyIO
+from .ntfy import DEFAULT_NTFY_SERVER, NtfyIO
 from .session import InteractiveSession
 from mcpeanut.feedback import FeedbackSink
 from mcpeanut.orchestration import Orchestrator
@@ -22,6 +24,7 @@ def interactive_shell(
     orchestrator: Orchestrator | None = None,
     feedback_sink: FeedbackSink | None = None,
     ntfy_topic: str | None = None,
+    ntfy_server: URL | None = None,
 ) -> None:
 
     agent = AgentRunner(
@@ -47,7 +50,12 @@ def interactive_shell(
     response_sink = None
 
     if ntfy_topic:
-        ntfy = NtfyIO(ntfy_topic)
+        server = (
+            ntfy_server.as_string()
+            if ntfy_server is not None
+            else DEFAULT_NTFY_SERVER
+        )
+        ntfy = NtfyIO(ntfy_topic, server=server)
         prompt_source = ntfy
         response_sink = ntfy.publish
 

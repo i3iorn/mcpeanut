@@ -279,7 +279,7 @@ def reload_fn(command_input: CommandInput) -> CommandResult:
 
     return CommandResult(
         handled=True,
-        state={"server_configs": load_server_configs(RESOLVED_SERVER_FILE)}
+        state={"reload_servers": load_server_configs(RESOLVED_SERVER_FILE)}
     )
 
 resolve_command = InteractiveCommand(

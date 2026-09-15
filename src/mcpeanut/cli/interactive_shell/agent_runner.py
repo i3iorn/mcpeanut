@@ -1,6 +1,7 @@
 from mcpeanut.agent import Agent, ToolRegistry
 from mcpeanut.agent.config import AgentConfig
 from mcpeanut.agent.providers import ModelSettings, create_provider
+from mcpeanut.config import ServerConfig
 from mcpeanut.logging import get_logger
 from mcpeanut.mcp_client.server_manager import MCPServerManager
 from mcpeanut.orchestration import Orchestrator
@@ -55,6 +56,46 @@ class AgentRunner:
             mcp=self.mcp,
             config=AgentConfig(max_iterations=self.max_iterations),
         )
+
+    def reload_servers(self, configs: list[ServerConfig]) -> list[tuple[str, str]]:
+        """
+        Reload the MCP server set and refresh every tool view.
+
+        Swaps the manager's server configuration, starts the freshly
+        created clients, and rebuilds the tool registries held by
+        the plain agent loop, its executor, and the orchestrator's
+        stages from whatever tools the new servers expose. The
+        ongoing conversation history is preserved. Returns the list
+        of (server_name, error) pairs for servers that failed to
+        start.
+        """
+
+        self.mcp.load_servers(configs)
+        failures = self.mcp.start()
+
+        refreshed = ToolRegistry.from_mcp(
+            self.mcp.list_tools()
+        )
+
+        self.tools = refreshed
+        self.agent.tools = refreshed
+        self.agent.executor.registry = refreshed
+
+        if self.orchestrator is not None:
+            self.orchestrator.tools = refreshed
+            self.orchestrator.executor.registry = refreshed
+            self.orchestrator.step_executor.tools = refreshed
+
+        _logger.info(
+            "Reloaded MCP server configuration.",
+            extra={
+                "event": "mcp_servers_reloaded",
+                "server_names": self.mcp.server_names,
+                "failed_servers": [name for name, _ in failures],
+            },
+        )
+
+        return failures
 
     def switch_model(self, new_model: str) -> None:
         """

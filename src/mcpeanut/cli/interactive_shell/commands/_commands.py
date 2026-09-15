@@ -304,12 +304,36 @@ help_command = InteractiveCommand(
 def reload_fn(command_input: CommandInput) -> CommandResult:
     from ...base import RESOLVED_SERVER_FILE
 
+    if RESOLVED_SERVER_FILE is None:
+        return CommandResult(
+            handled=True,
+            message=[
+                "No servers file to reload: this session wasn't "
+                "started with --servers-file, --server, --remote, "
+                "or a persisted default servers-file."
+            ],
+        )
+
+    try:
+        server_configs = load_server_configs(RESOLVED_SERVER_FILE)
+    except ValueError as exc:
+        return CommandResult(
+            handled=True,
+            error=exc,
+            message=[f"Failed to reload servers: {exc}"],
+        )
+
     return CommandResult(
         handled=True,
-        state={"reload_servers": load_server_configs(RESOLVED_SERVER_FILE)}
+        message=[f"Reloaded {len(server_configs)} server(s) from {RESOLVED_SERVER_FILE}."],
+        # InteractiveSession has no reference to `RESOLVED_SERVER_FILE`
+        # or the loader, so — like /model's switch — this hands the
+        # loaded configs to the session via `state` and lets it apply
+        # them to the live MCPServerManager on this command's behalf.
+        state={"reload_servers": server_configs},
     )
 
-resolve_command = InteractiveCommand(
+reload_command = InteractiveCommand(
     name="/reload",
     description="Reload the server configuration.",
     aliases=(),

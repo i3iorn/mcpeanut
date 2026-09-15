@@ -199,6 +199,7 @@ class InteractiveSession:
                 output.error(str(exc))
 
         server_configs = result.state.get("reload_servers")
+
         if server_configs is not None:
             try:
                 failures = self.runner.reload_servers(server_configs)
@@ -213,6 +214,17 @@ class InteractiveSession:
                     for name, error in failures:
                         output.error(f"Server '{name}' failed to reload: {error}")
                 output.success("Reloaded server configuration.")
+
+            except Exception as exc:
+                _logger.warning(
+                    "Server reload failed.",
+                    extra={
+                        "event": "server_reload_failed",
+                        "server_count": len(server_configs),
+                        "error": str(exc),
+                    },
+                )
+                output.error(str(exc))
 
     def _render_message(self, result: CommandResult) -> None:
         """
@@ -244,7 +256,7 @@ class InteractiveSession:
 
         # A response_sink is the only feedback channel for a caller
         # with no terminal of their own (e.g. an ntfy topic), so a
-        # command's own message needs the same treatment an runner
+        # command's own message needs the same treatment an agent
         # answer gets — otherwise something like an unrecognized
         # command or a /feedback confirmation would be printed here
         # and never reach them at all.

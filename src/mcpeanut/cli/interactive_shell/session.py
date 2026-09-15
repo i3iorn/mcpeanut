@@ -206,18 +206,6 @@ class InteractiveSession:
             except Exception as exc:
                 _logger.warning(
                     "Server reload failed.",
-                    extra={"event": "mcp_reload_failed", "error": str(exc)},
-                )
-                output.error(f"Reload failed: {exc}")
-            else:
-                if failures:
-                    for name, error in failures:
-                        output.error(f"Server '{name}' failed to reload: {error}")
-                output.success("Reloaded server configuration.")
-
-            except Exception as exc:
-                _logger.warning(
-                    "Server reload failed.",
                     extra={
                         "event": "server_reload_failed",
                         "server_count": len(server_configs),
@@ -225,6 +213,11 @@ class InteractiveSession:
                     },
                 )
                 output.error(str(exc))
+            else:
+                if failures:
+                    for name, error in failures:
+                        output.error(f"Server '{name}' failed to reload: {error}")
+                output.success("Reloaded server configuration.")
 
     def _render_message(self, result: CommandResult) -> None:
         """

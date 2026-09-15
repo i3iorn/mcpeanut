@@ -93,6 +93,8 @@ class AgentRunner:
                 "each use their own model."
             )
         prev_agent = self.agent
+        # Preserve conversation history across the switch.
+        agent.conversation = prev_agent.conversation
         self.agent = agent
 
 

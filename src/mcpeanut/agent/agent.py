@@ -274,9 +274,8 @@ class Agent:
     # Model
     # ========================================================
 
-    def _ask_model(self) -> ProviderMessage:
-        """Ask Provider for the next runner response."""
-
+    def _log_model_request(self) -> None:
+        """Log model request details."""
         output.verbosity(2,
             f"Sending {len(self.conversation.messages)} message(s) "
             f"to '{self.get_model_name()}'."
@@ -289,7 +288,6 @@ class Agent:
         output.verbosity(3,
             f"Offering {len(self.get_registered_tools())} tool schema(s)."
         )
-
         _logger.debug(
             "Sending messages to model.",
             extra={
@@ -300,12 +298,8 @@ class Agent:
             },
         )
 
-        response = self.provider.chat(
-            messages=self.conversation.messages,
-            tools=self.get_registered_tools(),
-            system=self.conversation.system_prompt,
-        )
-
+    def _log_model_reply(self, response: ProviderMessage) -> None:
+        """Log model reply details."""
         _logger.debug(
             "Model replied.",
             extra={
@@ -315,7 +309,6 @@ class Agent:
                 "tool_calls": [tc.name for tc in response.tool_calls],
             },
         )
-
         output.verbosity(2,
             f"Model replied with "
             f"{'a tool call' if response.has_tool_calls else 'text'} "
@@ -329,6 +322,15 @@ class Agent:
             f"{[tc.name for tc in response.tool_calls]}"
         )
 
+    def _ask_model(self) -> ProviderMessage:
+        """Ask Provider for the next runner response."""
+        self._log_model_request()
+        response = self.provider.chat(
+            messages=self.conversation.messages,
+            tools=self.get_registered_tools(),
+            system=self.conversation.system_prompt,
+        )
+        self._log_model_reply(response)
         return response
 
     # ========================================================

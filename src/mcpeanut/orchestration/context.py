@@ -82,11 +82,24 @@ class RunContext:
         Context half.
         """
 
-        if not step.depends_on:
+        # Always provide context when it can matter: either the
+        # step has dependencies, or there are previous results in
+        # this generation that provide useful state.
+        previous_results = [
+            (step_id, result)
+            for (gen, step_id), result in self._results.items()
+            if gen == generation and result is not None
+        ]
+
+        if not step.depends_on and not previous_results:
             return ""
 
         lines: list[str] = []
 
+        # Include dependency results first, then any other completed
+        # results from this generation so the matcher always sees
+        # useful state where it can matter.
+        dep_ids = set(step.depends_on)
         for dep_id in step.depends_on:
 
             dep_result = self._results.get((generation, dep_id))
@@ -118,6 +131,18 @@ class RunContext:
 
             lines.append(
                 f"- Step '{dep_id}' ({status}): {text or '(empty output)'}"
+            )
+
+        # Include other completed steps from this generation so
+        # the matcher always sees useful run state.
+        for sid, res in previous_results:
+            if sid in dep_ids:
+                continue
+            raw_text = res.text.strip()
+            summarized = summarize_text(raw_text, max_chars=max_chars)
+            status = "succeeded" if res.success else "failed"
+            lines.append(
+                f"- Step '{res.step.description}' ({status}): {summarized or '(empty output)'}"
             )
 
         return "Context from prior steps:\n" + "\n".join(lines)

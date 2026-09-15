@@ -18,29 +18,35 @@ from .messages import ConversationMessage
 # more providers are supported.
 #
 
+def _validate_role(role: str) -> None:
+    if role == SYSTEM_ROLE:
+        raise ValueError(
+            "system content is carried out of band; set it via the "
+            "system_prompt argument or add_context(), not as a message."
+        )
+    if role not in {USER_ROLE, ASSISTANT_ROLE, TOOL_ROLE}:
+        raise ValueError(
+            "message role must be one of: 'user', 'assistant', 'tool'."
+        )
+
+
+def _validate_content(content: Any) -> str:
+    if not isinstance(content, str):
+        raise TypeError("message content must be a string.")
+    stripped = content.strip()
+    return stripped
+
+
 def validate_message(message: ConversationMessage) -> ConversationMessage:
 
     if not isinstance(message, dict):
         raise TypeError("message must be a dictionary.")
 
     role = message.get("role")
-    content = message.get("content")
+    _validate_role(role)
 
-    if role == SYSTEM_ROLE:
-        raise ValueError(
-            "system content is carried out of band; set it via the "
-            "system_prompt argument or add_context(), not as a message."
-        )
-
-    if role not in {USER_ROLE, ASSISTANT_ROLE, TOOL_ROLE}:
-        raise ValueError(
-            "message role must be one of: 'user', 'assistant', 'tool'."
-        )
-
-    if not isinstance(content, str):
-        raise TypeError("message content must be a string.")
-
-    content = content.strip()
+    content_raw = message.get("content")
+    content = _validate_content(content_raw)
 
     tool_calls = message.get("tool_calls", ())
 

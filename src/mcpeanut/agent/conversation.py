@@ -187,6 +187,19 @@ class Conversation:
 
         self.add_message(assistant_message(content, tool_calls))
 
+    def _build_tool_result_message(
+        self,
+        content: str,
+        *,
+        tool_call_id: str,
+        name: str = "",
+    ) -> ConversationMessage:
+        return tool_result_message(
+            content,
+            tool_call_id=tool_call_id,
+            name=name,
+        )
+
     def add_tool_result(
         self,
         content: str,
@@ -205,19 +218,17 @@ class Conversation:
         it, so it is required here rather than optional.
         """
 
-        content = self._validate_text(content, field_name="content")
-        tool_call_id = self._validate_text(
+        validated_content = self._validate_text(content, field_name="content")
+        validated_id = self._validate_text(
             tool_call_id,
             field_name="tool_call_id",
         )
-
-        self.add_message(
-            tool_result_message(
-                content,
-                tool_call_id=tool_call_id,
-                name=name,
-            )
+        message = self._build_tool_result_message(
+            validated_content,
+            tool_call_id=validated_id,
+            name=name,
         )
+        self.add_message(message)
 
     # --------------------------------------------------------
     # State management

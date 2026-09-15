@@ -41,6 +41,46 @@ class CommandHandler:
         self.feedback_sink = feedback_sink
         self.provider = provider
 
+    def _parse_shell_syntax(self, prompt: str) -> list[str] | None:
+        try:
+            return shlex.split(prompt)
+        except ValueError as exc:
+            _logger.info(
+                "Prompt failed shell-syntax parsing; reporting as error.",
+                extra={
+                    "event": "command_handler_syntax_error",
+                    "prompt": prompt,
+                    "error": str(exc),
+                },
+            )
+            return None
+
+    def _is_command_token(self, token: str) -> bool:
+        return bool(_COMMAND_TOKEN_RE.match(token))
+
+    def _find_command(self, command_name: str):
+        try:
+            return next(
+                (
+                    command
+                    for command in COMMAND_REGISTRY
+                    if command.matches(command_name)
+                ),
+                None,
+            )
+        except AttributeError as exc:
+            output.verbosity(1, str(exc))
+            _logger.warning(
+                "Unexpected AttributeError while matching command.",
+                extra={
+                    "event": "command_handler_match_error",
+                    "prompt": "",
+                    "first_token": command_name,
+                    "error": str(exc),
+                },
+            )
+            raise
+
     def handle(
         self,
         prompt: str,
@@ -57,23 +97,12 @@ class CommandHandler:
             },
         )
 
-        try:
-            parts = shlex.split(prompt)
-        except ValueError as exc:
-
-            _logger.info(
-                "Prompt failed shell-syntax parsing; reporting as an error.",
-                extra={
-                    "event": "command_handler_syntax_error",
-                    "prompt": prompt,
-                    "error": str(exc),
-                },
-            )
-
+        parts = self._parse_shell_syntax(prompt)
+        if parts is None:
             return CommandResult(
                 handled=True,
-                error=exc,
-                message=[f"Invalid command syntax: {exc}"],
+                error=ValueError("Invalid command syntax"),
+                message=[f"Invalid command syntax: {prompt}"],
             )
 
         if not parts:
@@ -93,7 +122,7 @@ class CommandHandler:
         # path/fraction rather than a single command word). Let
         # the runner handle it rather than risk hijacking an
         # ordinary message.
-        if not _looks_like_a_command(command_name):
+        if not self._is_command_token(command_name):
 
             _logger.debug(
                 "First token does not look like a command; passing to runner.",
@@ -109,27 +138,7 @@ class CommandHandler:
                 pass_to_agent=True,
             )
 
-        try:
-            cmd_spec = next(
-                (
-                    command
-                    for command in COMMAND_REGISTRY
-                    if command.matches(command_name)
-                ),
-                None,
-            )
-        except AttributeError as exc:
-            output.verbosity(1, str(exc))
-            _logger.warning(
-                "Unexpected AttributeError while matching a command.",
-                extra={
-                    "event": "command_handler_match_error",
-                    "prompt": prompt,
-                    "first_token": command_name,
-                    "error": str(exc),
-                },
-            )
-            raise
+        cmd_spec = self._find_command(command_name)
 
         if cmd_spec is None:
 

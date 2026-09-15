@@ -28,6 +28,46 @@ def mint_call_id(index: int) -> str:
     return f"call_{index}_{uuid.uuid4().hex[:8]}"
 
 
+def _validate_dict(value: Any) -> None:
+    if not isinstance(value, dict):
+        _logger.error(
+            "Malformed tool call: not a dict.",
+            extra={
+                "event": "ollama_tool_call_malformed",
+                "raw_value_preview": str(value)[:200],
+            },
+        )
+        raise ValueError("Ollama returned a malformed tool call.")
+
+
+def _validate_function_dict(function: Any) -> None:
+    if not isinstance(function, dict):
+        _logger.error(
+            "Malformed tool call: missing 'function' object.",
+            extra={
+                "event": "ollama_tool_call_missing_function",
+                "raw_value_preview": str(function)[:200] if function is not None else "None",
+            },
+        )
+        raise ValueError("Ollama returned a malformed tool call.")
+
+
+def _extract_name(function: dict) -> str:
+    name = function.get("name")
+    if not isinstance(name, str) or not name.strip():
+        _logger.error(
+            "Tool call missing valid name.",
+            extra={
+                "event": "ollama_tool_call_missing_name",
+                "raw_function_preview": str(function)[:200],
+            },
+        )
+        raise ValueError(
+            "Ollama returned a tool call without a valid tool name."
+        )
+    return name.strip()
+
+
 def parse_tool_call(
     value: Any,
     *,
@@ -43,45 +83,14 @@ def parse_tool_call(
         },
     )
 
-    if not isinstance(value, dict):
-        _logger.error(
-            "Malformed tool call: not a dict.",
-            extra={
-                "event": "ollama_tool_call_malformed",
-                "raw_value_preview": str(value)[:200],
-            },
-        )
-        raise ValueError("Ollama returned a malformed tool call.")
-
+    _validate_dict(value)
     function = value.get("function")
-
-    if not isinstance(function, dict):
-        _logger.error(
-            "Malformed tool call: missing 'function' object.",
-            extra={
-                "event": "ollama_tool_call_missing_function",
-                "raw_value_preview": str(value)[:200],
-            },
-        )
-        raise ValueError("Ollama returned a malformed tool call.")
+    _validate_function_dict(function)
 
     # ------------------------------------------------------------
     # Name
     # ------------------------------------------------------------
-    name = function.get("name")
-
-    if not isinstance(name, str) or not name.strip():
-        _logger.error(
-            "Tool call missing valid name.",
-            extra={
-                "event": "ollama_tool_call_missing_name",
-                "raw_function_preview": str(function)[:200],
-            },
-        )
-        raise ValueError(
-            "Ollama returned a tool call without a valid tool name."
-        )
-
+    name = _extract_name(function)
     name = name.strip()
 
     # ------------------------------------------------------------

@@ -193,7 +193,75 @@ class TerminalText:
 
         return result
 
+    def format_markdown(self, text: str, width: int = 80) -> str:
+        """Format markdown text for terminal display, preserving structure."""
+        if not isinstance(text, str):
+            text = str(text)
+        lines = text.splitlines()
+        result_lines: list[str] = []
+        in_code_block = False
+        code_indent = "  | "
+        for line in lines:
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                in_code_block = not in_code_block
+                if in_code_block:
+                    result_lines.append("─" * min(width, 40) + " CODE BLOCK " + "─" * min(width, 40))
+                else:
+                    result_lines.append("─" * min(width, 40) + " END CODE " + "─" * min(width, 40))
+                continue
+            if in_code_block:
+                result_lines.append(code_indent + stripped)
+                continue
+            if stripped.startswith("> "):
+                result_lines.append("│  " + stripped[2:])
+                continue
+            elif stripped.startswith(">"):
+                result_lines.append("│  " + stripped[1:].lstrip())
+                continue
+            if stripped.startswith("# "):
+                header_text = stripped[2:].strip()
+                result_lines.append("=" * min(width, len(header_text) + 4))
+                result_lines.append(header_text.upper())
+                result_lines.append("=" * min(width, len(header_text) + 4))
+                continue
+            elif stripped.startswith("## "):
+                header_text = stripped[3:].strip()
+                result_lines.append("─" * min(width, len(header_text) + 4))
+                result_lines.append(header_text)
+                result_lines.append("─" * min(width, len(header_text) + 4))
+                continue
+            elif stripped.startswith("### "):
+                result_lines.append(stripped[4:].strip())
+                continue
+            list_match = re.match(r"^(\s*)([-*•]|\d+\.?)\s+(.+)$", stripped)
+            if list_match:
+                indent = list_match.group(1) or ""
+                marker = list_match.group(2)
+                text_part = list_match.group(3)
+                result_lines.append(indent + "• " + text_part)
+                continue
+            link_match = re.search(r"\[([^\]]+)\]\(([^)]+)\)", stripped)
+            if link_match:
+                result_lines.append(stripped.replace(link_match.group(0), link_match.group(1) + " <" + link_match.group(2) + ">"))
+                continue
+            # Bold/italic markers preserved as underscores for terminal clarity
+            stripped = stripped.replace("**", "__").replace("*", "_")
+            if not stripped:
+                if result_lines and result_lines[-1] != "":
+                    result_lines.append("")
+                continue
+            wrapped = self.wrap(stripped, width, indent="  ")
+            result_lines.extend(wrapped)
+        while result_lines and result_lines[0] == "":
+            result_lines.pop(0)
+        while result_lines and result_lines[-1] == "":
+            result_lines.pop()
+        return "\n".join(result_lines) or ""
+
     def clean(self, text: object) -> str:
+        if text is None:
+            return ""
         raw = str(text)
         # Preserve line breaks and list formatting; clean whitespace per line.
         lines = raw.splitlines()

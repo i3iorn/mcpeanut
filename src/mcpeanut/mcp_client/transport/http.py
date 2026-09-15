@@ -5,6 +5,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+import mcpeanut
 from mcpeanut.logging import get_logger
 
 _logger = get_logger("mcp_client.transport.http")
@@ -63,6 +64,7 @@ class HttpTransport:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
+            "User-Agent": f"MCPeanut v{mcpeanut.__version__}",
             **self.headers,
         }
 

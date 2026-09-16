@@ -175,6 +175,8 @@ class Agent:
     # Agent loop
     # ========================================================
 
+    # Loop logic is delegated to AgentLoop (agent/loop.py) to keep
+    # iteration logic separate from agent state management.
     def _run_loop(
         self,
         stop: StopRequest | None = None,

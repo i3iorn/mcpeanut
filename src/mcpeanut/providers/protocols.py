@@ -6,7 +6,7 @@ from typing import Protocol
 from mcpeanut.messages import ConversationMessage, NeutralToolCall
 from mcpeanut.tools import ToolDefinition
 
-from .config import ProviderConfig
+from .settings import ModelSettings
 
 
 # ============================================================
@@ -60,10 +60,10 @@ class ProviderMessage(Protocol):
 class ProviderClient(Protocol):
     """A model backend the runner can talk to."""
 
-    def __init__(self, config: ProviderConfig) -> None: ...
+    def __init__(self, config: ModelSettings) -> None: ...
 
     @property
-    def config(self) -> ProviderConfig: ...
+    def config(self) -> ModelSettings: ...
     @property
     def model(self) -> str: ...
     @property

@@ -337,3 +337,52 @@ reload_command = InteractiveCommand(
     aliases=(),
     command=reload_fn,
 )
+
+
+# ----------------------------------------------------------------------
+# /history
+# ----------------------------------------------------------------------
+
+def history_fn(command_input: CommandInput) -> CommandResult:
+    history = command_input.turn_history or []
+
+    if not history:
+        return CommandResult(
+            handled=True,
+            message=["No conversation history yet."],
+        )
+
+    n_param = command_input.get("n")
+    try:
+        n = int(n_param) if n_param else len(history)
+    except ValueError:
+        n = len(history)
+
+    n = max(1, min(n, len(history)))
+    turns = history[-n:]
+
+    lines = [f"Last {len(turns)} turn(s):"]
+    for i, (turn_prompt, turn_answer) in enumerate(turns, 1):
+        truncated = turn_answer[:200] + ("..." if len(turn_answer) > 200 else "")
+        lines.append(f"  {i}. User: {turn_prompt}")
+        lines.append(f"     Assistant: {truncated}")
+
+    return CommandResult(
+        handled=True,
+        message=lines,
+    )
+
+
+history_command = InteractiveCommand(
+    name="/history",
+    description="Show the last conversation turns (with truncated answers).",
+    aliases=("hist",),
+    command=history_fn,
+    parameters=(
+        CommandParameter(
+            name="n",
+            description="Number of turns to show (default: all).",
+            required=False,
+        ),
+    ),
+)

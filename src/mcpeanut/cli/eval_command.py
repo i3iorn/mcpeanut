@@ -80,6 +80,29 @@ def build_eval_parser() -> argparse.ArgumentParser:
     )
 
     parser.add_argument(
+        "--output-jsonl",
+        action="store_true",
+        dest="output_jsonl",
+        help=(
+            "Write each case outcome as one JSON line (case id, "
+            "tool_correct, exact_match, error) to stdout, for CI "
+            "regression tracking and programmatic analysis."
+        ),
+    )
+
+    parser.add_argument(
+        "--parallel",
+        type=int,
+        default=1,
+        metavar="N",
+        help=(
+            "Evaluate up to N cases concurrently. Default is 1 "
+            "(sequential). Only useful for large datasets where the "
+            "bottleneck is network latency to the model provider."
+        ),
+    )
+
+    parser.add_argument(
         "--show-failures",
         type=int,
         default=10,
@@ -145,10 +168,25 @@ def run_eval_command(argv: list[str]) -> int:
         provider,
         cases,
         system_prompt=tool_matcher_system_prompt(),
+        parallel=args.parallel,
     )
 
     if args.as_json:
         print(json.dumps({**report.to_dict(), "skipped_rows": len(skipped)}))
+        return 0
+
+    if args.output_jsonl:
+        for outcome in report.outcomes:
+            line = {
+                "case": outcome.case.label,
+                "expected_tool": outcome.case.expected_tool,
+                "predicted_tool": outcome.predicted_tool,
+                "predicted_arguments": outcome.predicted_arguments,
+                "tool_correct": outcome.tool_correct,
+                "exact_match": outcome.exact_match,
+                "error": outcome.error,
+            }
+            print(json.dumps(line))
         return 0
 
     _print_report(report, skipped=skipped, show_failures=args.show_failures)

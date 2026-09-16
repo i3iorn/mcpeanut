@@ -88,6 +88,7 @@ class CommandHandler:
         last_answer: str | None,
         context_length: int,
         max_output_tokens: int,
+        turn_history: list[tuple[str, str]] | None = None,
     ) -> CommandResult:
 
         _logger.debug(
@@ -221,6 +222,7 @@ class CommandHandler:
             feedback_sink=self.feedback_sink,
             args=args,
             parameters=parameters,
+            turn_history=turn_history,
         )
 
         _logger.info(

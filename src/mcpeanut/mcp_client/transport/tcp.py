@@ -50,38 +50,47 @@ class TCPTransport:
     # ------------------------------------------------------------
 
     def start(self) -> None:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(self.timeout)
-        sock.connect((self.host, self.port))
+        sock = None
+        try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            sock.settimeout(self.timeout)
+            sock.connect((self.host, self.port))
 
-        # The connect-time timeout above only bounds establishing
-        # the connection. Once connected, the socket is switched to
-        # blocking mode: the reader thread's readline() should block
-        # until data (or disconnection) arrives, exactly like
-        # StdioTransport's process.stdout.readline(). Per-request
-        # timeouts are enforced separately, in send_request(), via
-        # the response queue.
-        sock.settimeout(None)
+            # The connect-time timeout above only bounds establishing
+            # the connection. Once connected, the socket is switched to
+            # blocking mode: the reader thread's readline() should block
+            # until data (or disconnection) arrives, exactly like
+            # StdioTransport's process.stdout.readline(). Per-request
+            # timeouts are enforced separately, in send_request(), via
+            # the response queue.
+            sock.settimeout(None)
 
-        # TCP_NODELAY: disable Nagle's algorithm so small JSON-RPC
-        # payloads are sent immediately rather than buffered for up
-        # to 40ms. SO_KEEPALIVE: detect dead connections within
-        # minutes instead of the default 2+ hours.
-        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            # TCP_NODELAY: disable Nagle's algorithm so small JSON-RPC
+            # payloads are sent immediately rather than buffered for up
+            # to 40ms. SO_KEEPALIVE: detect dead connections within
+            # minutes instead of the default 2+ hours.
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
 
-        # Buffered text-mode wrappers
-        self.rfile = sock.makefile("r", encoding="utf-8", newline="\n")
-        self.wfile = sock.makefile("w", encoding="utf-8", newline="\n")
+            # Buffered text-mode wrappers
+            self.rfile = sock.makefile("r", encoding="utf-8", newline="\n")
+            self.wfile = sock.makefile("w", encoding="utf-8", newline="\n")
 
-        self.sock = sock
+            self.sock = sock
 
-        self._reader_thread = threading.Thread(
-            target=self._read_loop,
-            name=f"mcp-tcp-reader-{self.host}:{self.port}",
-            daemon=True,
-        )
-        self._reader_thread.start()
+            self._reader_thread = threading.Thread(
+                target=self._read_loop,
+                name=f"mcp-tcp-reader-{self.host}:{self.port}",
+                daemon=True,
+            )
+            self._reader_thread.start()
+        except Exception:
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+            raise
 
     def close(self) -> None:
         try:

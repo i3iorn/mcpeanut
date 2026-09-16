@@ -8,6 +8,7 @@ from mcpeanut.stop import StopRequest, StopRequested
 from mcpeanut.tools import ToolExecutor
 from mcpeanut.providers import ProviderMessage, ProviderClient
 from .config import AgentConfig
+from .loop import AgentLoop
 from .conversation import Conversation
 from .tool_runner import ToolRunner
 
@@ -26,11 +27,13 @@ class Agent:
         provider: ProviderClient,
         executor: ToolExecutor,
         config: AgentConfig | None = None,
+        loop_class: type | None = None,
     ) -> None:
 
         self.provider = provider
         self.config = config or AgentConfig()
         self.executor = executor
+        self._loop_class = loop_class or AgentLoop
 
         self.conversation = Conversation()
 
@@ -65,6 +68,7 @@ class Agent:
             new_provider,
             config=self.config,
             executor=self.executor,
+            loop_class=self._loop_class,
         )
 
     def get_model_name(self) -> str:
@@ -141,7 +145,9 @@ class Agent:
                     stop.add_on_stop(abort)
 
             try:
-                result = self._run_loop(stop)
+                # Delegate loop execution to AgentLoop (SRP separation).
+                loop = self._loop_class(self) if self._loop_class else AgentLoop(self)
+                result = loop.run(stop=stop)
 
                 # Distinguish a real answer from the iteration-limit
                 # message so the event log doesn't treat exhaustion
@@ -372,10 +378,6 @@ class Agent:
         )
         self._log_model_reply(response)
         return response
-
-    # ========================================================
-    # Tool execution
-    # ========================================================
 
     # ========================================================
     # Empty responses

@@ -63,6 +63,11 @@ def resolve_config_dir() -> Path:
     return _packaged_config_dir()
 
 
+VALID_TOP_KEYS = {
+    "llm", "agent_loop", "pipeline", "tools",
+    "interactive", "display", "logging", "system_prompt",
+}
+
 def load_raw_config() -> dict[str, Any]:
     """Load and parse mcpeanut.yaml into a plain dict."""
 
@@ -110,6 +115,13 @@ def load_raw_config() -> dict[str, Any]:
         raise RuntimeError(
             f"'{config_path}' must contain a YAML mapping at the "
             "top level."
+        )
+
+    unknown = data.keys() - VALID_TOP_KEYS
+    if unknown:
+        raise RuntimeError(
+            f"'{config_path}' contains unknown top-level keys: "
+            f"{sorted(unknown)}. Valid keys: {sorted(VALID_TOP_KEYS)}."
         )
 
     _logger.debug(

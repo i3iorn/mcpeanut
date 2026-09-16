@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 from collections.abc import Callable
 
 from .protocols import ProviderClient, ProviderMessage
@@ -19,12 +20,19 @@ from .settings import ModelSettings
 # `llm.provider` string; turning that string into a client is
 # this module's job.
 #
-# Each entry maps a name to a zero-argument loader, and the SDK
-# import happens inside that loader rather than at module scope.
-# So `import mcpeanut` never drags in an SDK for a provider the
-# user did not select, and a provider whose package is missing
-# fails with a clear message at selection time instead of
-# breaking the whole CLI at startup.
+# Each entry is built by `_load_adapter`, which wraps a
+# zero-argument loader whose SDK import happens on invocation,
+# never at module scope. So `import mcpeanut` never drags in an
+# SDK for a provider the user did not select, and a provider
+# whose package is missing fails with a clear message at
+# selection time instead of breaking the whole CLI at startup.
+#
+# The adapter callback is the adapter's client class itself: a
+# class is already `Callable[[ModelSettings], ProviderClient]`,
+# so no per-adapter translate-and-wrap closure is needed. The
+# one configuration type across the seam is `ModelSettings` —
+# adapters that need provider-specific knobs grow that type, and
+# ignore the fields they can't honor (see its docstring).
 #
 
 
@@ -37,71 +45,62 @@ class UnknownProviderError(ProviderError):
 
 
 class ProviderNotAvailableError(ProviderError):
-    """The provider is registered but its package is not installed."""
+    """The provider is registered but cannot be constructed:
+    its SDK package is missing, or its adapter is a stub.
+    """
 
 
 ProviderFactory = Callable[[ModelSettings], ProviderClient]
 
 
-def _load_ollama() -> ProviderFactory:
+def _load_adapter(
+    provider: str,
+    package: str,
+    module: str,
+    symbol: str,
+) -> Callable[[], ProviderFactory]:
+    """Build one entry of `_LOADERS` behind an import gate.
 
-    try:
-        from .ollama import OllamaClient
-        from .config import ProviderConfig
+    A missing SDK package and a registered-but-stubbed adapter
+    are different failure modes from an unknown provider name:
+    both surface as ProviderNotAvailableError, each with a
+    message that names its own cause rather than a copied one.
+    """
 
-    except ImportError as exc:
-        raise ProviderNotAvailableError(
-            "Provider 'ollama' needs the 'ollama' package: "
-            "pip install ollama"
-        ) from exc
+    def loader() -> ProviderFactory:
 
-    def build(settings: ModelSettings) -> OllamaClient:
-        return OllamaClient(
-            ProviderConfig(
-                model=settings.model,
-                context_length=settings.context_length,
-                max_output_tokens=settings.max_output_tokens,
-                request_timeout=settings.request_timeout,
-                temperature=settings.temperature,
-                retry_max_attempts=settings.retry_max_attempts,
-                retry_base_delay=settings.retry_base_delay,
-            )
-        )
+        try:
+            adapter = importlib.import_module(module)
+            client = getattr(adapter, symbol)
+        except ImportError as exc:
+            raise ProviderNotAvailableError(
+                f"Provider '{provider}' needs the '{package}' "
+                f"package: pip install {package}"
+            ) from exc
+        except AttributeError as exc:
+            raise ProviderNotAvailableError(
+                f"Provider '{provider}' is registered but not "
+                f"implemented yet (missing {module}.{symbol})."
+            ) from exc
 
-    return build
+        return client
 
-def _load_llama_cpp() -> ProviderFactory:
-
-    try:
-        from .llama_cpp import LlamaCppClient, LlamaCppConfig
-
-    except ImportError as exc:
-        raise ProviderNotAvailableError(
-            "Provider 'ollama' needs the 'ollama' package: "
-            "pip install ollama"
-        ) from exc
-
-    def build(settings: ModelSettings) -> ProviderClient:
-        return LlamaCppClient(
-            LlamaCppConfig(
-                model=settings.model,
-                context_length=settings.context_length,
-                max_output_tokens=settings.max_output_tokens,
-                request_timeout=settings.request_timeout,
-                temperature=settings.temperature,
-                retry_max_attempts=settings.retry_max_attempts,
-                retry_base_delay=settings.retry_base_delay,
-            )
-        )
-
-    return build
-
-
+    return loader
 
 
 _LOADERS: dict[str, Callable[[], ProviderFactory]] = {
-    "ollama": _load_ollama,
-    "llama.cpp": _load_llama_cpp
+    "ollama": _load_adapter(
+        "ollama",
+        "ollama",
+        "mcpeanut.providers.ollama",
+        "OllamaClient",
+    ),
+    "llama.cpp": _load_adapter(
+        "llama.cpp",
+        "llama-cpp-python",
+        "mcpeanut.providers.llama_cpp",
+        "LlamaCppClient",
+    ),
 }
 
 

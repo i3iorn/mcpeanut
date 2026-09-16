@@ -11,10 +11,15 @@ from mcpeanut.config import (
 
 @dataclass(frozen=True, slots=True)
 class ModelSettings:
-    """What every provider needs to know to answer one request.
+    """The one configuration type across the provider seam.
 
-    Adapters translate these into their own configuration
-    object; nothing here names a provider.
+    What every provider needs to know to answer one request,
+    passed unchanged from the CLI through `create_provider` to
+    the adapter's client constructor — there is no second,
+    look-alike settings type for adapters to translate into.
+    Those adapters that need provider-specific knobs grow this
+    type; those that can't honor a field ignore it rather than
+    fail.
 
     `context_length` is the one field a hosted provider may have
     no use for — it maps to Ollama's `num_ctx`, where the caller

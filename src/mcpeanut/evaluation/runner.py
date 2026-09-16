@@ -224,6 +224,13 @@ def _run_case(
             predicted_tool=None,
             predicted_arguments=None,
             error=str(exc),
+            details={
+                "case_label": case.label,
+                "expected_tool": case.expected_tool,
+                "predicted_tool": None,
+                "predicted_arguments": None,
+                "failure": f"provider error: {exc}",
+            },
         )
 
     if not response.has_tool_calls:
@@ -231,6 +238,13 @@ def _run_case(
             case=case,
             predicted_tool=None,
             predicted_arguments=None,
+            details={
+                "case_label": case.label,
+                "expected_tool": case.expected_tool,
+                "predicted_tool": None,
+                "predicted_arguments": None,
+                "failure": "no tool call proposed",
+            },
         )
 
     # Only the first call is scored: the matcher is single-shot by
@@ -242,4 +256,17 @@ def _run_case(
         case=case,
         predicted_tool=call.name,
         predicted_arguments=dict(call.arguments),
+        details={
+            "case_label": case.label,
+            "expected_tool": case.expected_tool,
+            "predicted_tool": call.name,
+            "predicted_arguments": dict(call.arguments),
+            "tool_correct": (
+                case.expected_tool == call.name
+            ),
+            "exact_match": (
+                case.expected_tool == call.name
+                and case.expected_arguments == dict(call.arguments)
+            ),
+        },
     )

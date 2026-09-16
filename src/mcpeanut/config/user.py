@@ -159,11 +159,11 @@ def load_user_settings() -> dict[str, Any]:
 
     path = user_settings_path()
 
-    if not path.exists():
-        return {}
-
     try:
         raw_text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        # File deleted between check and read, or never existed.
+        return {}
     except OSError as exc:
         raise RuntimeError(
             f"Unable to read user settings at '{path}': {exc}"

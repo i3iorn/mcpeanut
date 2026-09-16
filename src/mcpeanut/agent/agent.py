@@ -11,7 +11,7 @@ from .config import AgentConfig
 from .conversation import Conversation
 from .tool_runner import ToolRunner
 
-_logger = get_logger("runner-runner")
+_logger = get_logger("agent")
 
 
 class Agent:
@@ -51,10 +51,16 @@ class Agent:
     # ========================================================
 
     def with_new_model(self, requested_model: str) -> Agent:
-        new_provider_class = self.provider.__class__
-        new_provider = new_provider_class(
-            config=self.provider.config
+        from dataclasses import replace
+        from mcpeanut.providers.settings import ModelSettings
+
+        # Preserve all current provider settings but change the model.
+        updated_config = replace(
+            self.provider.config,
+            model=requested_model,
         )
+        # Rebuild the same adapter class with the new settings.
+        new_provider = self.provider.__class__(updated_config)
         return Agent(
             new_provider,
             config=self.config,
@@ -137,11 +143,16 @@ class Agent:
             try:
                 result = self._run_loop(stop)
 
+                # Distinguish a real answer from the iteration-limit
+                # message so the event log doesn't treat exhaustion
+                # as a successful run.
+                is_limit = result == self._iteration_limit_message()
+
                 _logger.info(
-                    "Agent run completed.",
+                    "Agent run completed." if not is_limit else "Agent run completed (limit reached).",
                     extra={
-                        "event": "agent_run_completed",
-                        "success": True,
+                        "event": "agent_run_completed" if not is_limit else "agent_run_limit_reached",
+                        "success": not is_limit,
                         "result_preview": result[:200],
                     },
                 )

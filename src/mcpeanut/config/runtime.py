@@ -75,7 +75,8 @@ DEFAULT_MAX_MESSAGES: int = _require(
 VERBOSITY: int = _require(_DISPLAY, "verbosity", "display")
 SHOW_SPINNER: bool = _require(_DISPLAY, "spinner", "display")
 
-SYSTEM_PROMPT: str = _require(_RAW, "system_prompt", "").strip()
+_system_prompt_raw = _require(_RAW, "system_prompt", "")
+SYSTEM_PROMPT: str = (_system_prompt_raw or "").strip()
 
 
 # ============================================================

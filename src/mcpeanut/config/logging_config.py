@@ -8,6 +8,16 @@ from .runtime import _LOGGING_SECTION, _require
 # Orchestration structured logging
 # ============================================================
 
+_VALID_LOG_LEVELS = {
+    "TRACE",
+    "DEBUG",
+    "INFO",
+    "WARNING",
+    "ERROR",
+    "CRITICAL",
+}
+
+
 @dataclass(frozen=True, slots=True)
 class LoggingConfig:
     """
@@ -53,15 +63,5 @@ class LoggingConfig:
             raise ValueError(
                 "backup_count cannot be negative."
             )
-
-
-_VALID_LOG_LEVELS = {
-    "TRACE",
-    "DEBUG",
-    "INFO",
-    "WARNING",
-    "ERROR",
-    "CRITICAL",
-}
 
 

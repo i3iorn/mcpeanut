@@ -136,7 +136,13 @@ class Plan:
 
         ids = [step.step_id for step in steps]
 
-        duplicates = {sid for sid in ids if ids.count(sid) > 1}
+        # O(n) duplicate detection using a set instead of O(n²) count.
+        seen: set[str] = set()
+        duplicates: set[str] = set()
+        for sid in ids:
+            if sid in seen:
+                duplicates.add(sid)
+            seen.add(sid)
 
         if duplicates:
             raise PlanningError(

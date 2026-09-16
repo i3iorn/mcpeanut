@@ -17,7 +17,7 @@ from .message_validation import validate_message
 from mcpeanut.logging import get_logger
 
 
-_logger = get_logger("runner-runner")
+_logger = get_logger("agent.conversation")
 
 
 @dataclass(frozen=True)

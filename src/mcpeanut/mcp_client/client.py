@@ -135,16 +135,19 @@ class MCPClient:
         say whether shutdown chatter is wanted at all.
         """
 
-        if verbose:
-            output.verbosity(
-                1,
-                f"\nStopping MCP server '{self.name}'..."
-            )
+        _logger.info(
+            "Stopping MCP server '%s'",
+            self.name,
+            extra={"event": "mcp_client_close_verbose", "server_name": self.name, "next_to_close": self.transport.__class__.__name__},
+        )
 
         try:
             self.transport.close()
         except Exception:
-            pass
+            _logger.error(
+                "Error when trying to close transport'%s'",
+                self.transport.__class__.__name__
+            )
 
     # --------------------------------------------------------
     # JSON-RPC

@@ -93,7 +93,6 @@ class StdioTransport:
         self._reader_thread.start()
 
     def close(self) -> None:
-
         _logger.info(
             "StdioTransport.close() started",
             extra={
@@ -102,6 +101,7 @@ class StdioTransport:
                 "pid": self.process.pid if self.process else None,
             },
         )
+
 
         if self.process is None:
             _logger.info(

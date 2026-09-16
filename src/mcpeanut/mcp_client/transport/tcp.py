@@ -56,19 +56,8 @@ class TCPTransport:
             sock.settimeout(self.timeout)
             sock.connect((self.host, self.port))
 
-            # The connect-time timeout above only bounds establishing
-            # the connection. Once connected, the socket is switched to
-            # blocking mode: the reader thread's readline() should block
-            # until data (or disconnection) arrives, exactly like
-            # StdioTransport's process.stdout.readline(). Per-request
-            # timeouts are enforced separately, in send_request(), via
-            # the response queue.
             sock.settimeout(None)
 
-            # TCP_NODELAY: disable Nagle's algorithm so small JSON-RPC
-            # payloads are sent immediately rather than buffered for up
-            # to 40ms. SO_KEEPALIVE: detect dead connections within
-            # minutes instead of the default 2+ hours.
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
 
@@ -93,21 +82,47 @@ class TCPTransport:
             raise
 
     def close(self) -> None:
+        _logger.info(
+            "TCPTransport.close() started",
+            extra={"event": "tcp_transport_close_start", "host": self.host, "port": self.port},
+        )
+        _logger.trace(
+            "TCPTransport.close() TRACE: wfile=%s rfile=%s sock=%s reader=%s",
+            bool(self.wfile), bool(self.rfile), bool(self.sock), self._reader_thread is not None,
+            extra={"event": "tcp_transport_close_trace_pre"},
+        )
         try:
-            if self.wfile:
-                self.wfile.close()
-            if self.rfile:
-                self.rfile.close()
+            _logger.trace("TCPTransport.close() TRACE: about to close wfile", extra={"event": "tcp_transport_close_trace_wfile"})
+            _logger.trace("TCPTransport.close() TRACE: about to close sock FIRST", extra={"event": "tcp_transport_close_trace_sock_first"})
             if self.sock:
+                _logger.trace("TCPTransport.close() TRACE: closing sock fd=%s", extra={"event": "tcp_transport_close_trace_closing_sock", "sock": self.sock})
                 self.sock.close()
+                _logger.trace("TCPTransport.close() TRACE: sock closed", extra={"event": "tcp_transport_close_trace_sock_done"})
+            # Skip rfile.close() — it hangs blocking on the buffered wrapper.
+            # The socket close above breaks the connection; the OS cleans up descriptors.
+            _logger.trace("TCPTransport.close() TRACE: skipping rfile.close() to avoid hang", extra={"event": "tcp_transport_close_trace_skip_rfile"})
+            if self.wfile:
+                try:
+                    self.wfile.close()
+                except Exception:
+                    pass
         finally:
+            _logger.trace("TCPTransport.close() TRACE: finally block before null refs", extra={"event": "tcp_transport_close_trace_finally_pre"})
+            _logger.info("TCPTransport.close() nulling refs", extra={"event": "tcp_transport_close_null_refs"})
             self.sock = None
             self.rfile = None
             self.wfile = None
+            _logger.trace("TCPTransport.close() TRACE: refs nulled", extra={"event": "tcp_transport_close_trace_refs_nulled"})
 
             if self._reader_thread is not None:
-                self._reader_thread.join(timeout=3)
+                _logger.info("TCPTransport.close() joining reader thread", extra={"event": "tcp_transport_close_join"})
+                _logger.trace("TCPTransport.close() TRACE: joining reader thread name=%s alive=%s", self._reader_thread.name, self._reader_thread.is_alive(), extra={"event": "tcp_transport_close_trace_join_pre"})
+                self._reader_thread.join(timeout=0.5)
+                _logger.trace("TCPTransport.close() TRACE: reader thread joined", extra={"event": "tcp_transport_close_trace_join_post"})
                 self._reader_thread = None
+                _logger.info("TCPTransport.close() done", extra={"event": "tcp_transport_close_done"})
+            else:
+                _logger.info("TCPTransport.close() done (no reader thread)", extra={"event": "tcp_transport_close_done"})
 
     # ------------------------------------------------------------
     # Background reader

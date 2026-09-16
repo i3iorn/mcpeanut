@@ -29,7 +29,7 @@ hooks/
   sandbox/ - SafeContext, ListenerSandbox
   execution/ - Sync + Async listener executors
   lifecycle/ - ListenerLifecycle, ListenerMemoryMerger
-  routing/ - ListenerRouter, StateDiffMerger
+  routing/ - ListenerRouter
 ```
 Each module is small, predictable, and testable.
 

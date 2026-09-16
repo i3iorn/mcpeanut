@@ -60,7 +60,7 @@ class Box:
         if not title:
             return (
                 style.top_left
-                + style.top * (width - 2)
+                + style.top * (width - 1)
                 + style.top_right
             )
 

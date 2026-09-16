@@ -34,7 +34,7 @@ def test_reload_with_no_servers_file_configured_does_not_crash(monkeypatch):
     with no persisted default) crashed on Path(None) instead of
     reporting a clear message."""
 
-    monkeypatch.setattr(cli_base, "RESOLVED_SERVER_FILE", None)
+    monkeypatch.setattr(cli_base, "_RESOLVED_SERVER_FILE", None)
 
     result = reload_fn(build_input())
 
@@ -53,7 +53,7 @@ def test_reload_puts_loaded_configs_in_state_for_the_session(monkeypatch, tmp_pa
         json.dumps({"servers": [{"name": "local", "command": "python"}]}),
         encoding="utf-8",
     )
-    monkeypatch.setattr(cli_base, "RESOLVED_SERVER_FILE", str(servers_file))
+    monkeypatch.setattr(cli_base, "_RESOLVED_SERVER_FILE", str(servers_file))
 
     result = reload_fn(build_input())
 
@@ -67,7 +67,7 @@ def test_reload_with_a_bad_servers_file_reports_an_error_not_a_crash(monkeypatch
 
     servers_file = tmp_path / "servers.json"
     servers_file.write_text("not valid json", encoding="utf-8")
-    monkeypatch.setattr(cli_base, "RESOLVED_SERVER_FILE", str(servers_file))
+    monkeypatch.setattr(cli_base, "_RESOLVED_SERVER_FILE", str(servers_file))
 
     result = reload_fn(build_input())
 

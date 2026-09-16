@@ -153,9 +153,6 @@ class Conversation:
             },
         )
 
-    # Retained as the older spelling of add_message.
-    add = add_message
-
     def add_user(self, prompt: str) -> None:
         """Append a user message."""
 
@@ -187,19 +184,6 @@ class Conversation:
 
         self.add_message(assistant_message(content, tool_calls))
 
-    def _build_tool_result_message(
-        self,
-        content: str,
-        *,
-        tool_call_id: str,
-        name: str = "",
-    ) -> ConversationMessage:
-        return tool_result_message(
-            content,
-            tool_call_id=tool_call_id,
-            name=name,
-        )
-
     def add_tool_result(
         self,
         content: str,
@@ -223,7 +207,7 @@ class Conversation:
             tool_call_id,
             field_name="tool_call_id",
         )
-        message = self._build_tool_result_message(
+        message = tool_result_message(
             validated_content,
             tool_call_id=validated_id,
             name=name,

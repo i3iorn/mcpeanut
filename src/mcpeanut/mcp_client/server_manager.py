@@ -160,10 +160,26 @@ class MCPServerManager:
         for client in self._clients.values():
 
             if client.name in self._failed_servers:
+                _logger.info(
+                    "Skipping close for failed server '%s'",
+                    client.name,
+                    extra={"event": "mcp_server_close_skip"},
+                )
                 continue
+
+            _logger.info(
+                "Closing MCP server '%s'",
+                client.name,
+                extra={"event": "mcp_server_close_start", "server_name": client.name},
+            )
 
             try:
                 client.close(verbose=verbose)
+                _logger.info(
+                    "MCP server '%s' closed",
+                    client.name,
+                    extra={"event": "mcp_server_close_done", "server_name": client.name},
+                )
             except Exception:
                 _logger.debug(
                     "Ignoring error closing server '%s'",

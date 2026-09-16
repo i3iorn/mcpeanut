@@ -94,7 +94,20 @@ class StdioTransport:
 
     def close(self) -> None:
 
+        _logger.info(
+            "StdioTransport.close() started",
+            extra={
+                "event": "stdio_transport_close_start",
+                "name": self.name,
+                "pid": self.process.pid if self.process else None,
+            },
+        )
+
         if self.process is None:
+            _logger.info(
+                "StdioTransport.close() skipped: process is None",
+                extra={"event": "stdio_transport_close_skip"},
+            )
             return
 
         try:
@@ -109,6 +122,7 @@ class StdioTransport:
 
         # Force close stdout so the reader thread's readline()
         # unblocks immediately, then kill the process.
+        _logger.info("StdioTransport.close() closing stdout/stderr", extra={"event": "stdio_transport_close_stdout"})
         try:
             if self.process.stdout:
                 self.process.stdout.close()
@@ -122,12 +136,14 @@ class StdioTransport:
             pass
 
         # Graceful termination first, then forceful kill.
+        _logger.info("StdioTransport.close() terminating process", extra={"event": "stdio_transport_close_terminate"})
         try:
             self.process.terminate()
             self.process.wait(timeout=0.5)
         except Exception:
             pass
 
+        _logger.info("StdioTransport.close() killing process", extra={"event": "stdio_transport_close_kill"})
         try:
             self.process.kill()
             self.process.wait(timeout=0.5)
@@ -137,9 +153,15 @@ class StdioTransport:
         process_ref = self.process
         self.process = None
 
+        _logger.info("StdioTransport.close() joining reader thread", extra={"event": "stdio_transport_close_join"})
         if self._reader_thread is not None:
             self._reader_thread.join(timeout=1)
             self._reader_thread = None
+
+        _logger.info(
+            "StdioTransport.close() completed",
+            extra={"event": "stdio_transport_close_done"},
+        )
 
     # ----------------------------------------------------
     # Background reader

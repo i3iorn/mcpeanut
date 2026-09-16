@@ -3,7 +3,7 @@ from __future__ import annotations
 from mcpeanut.logging import get_logger
 from mcpeanut.output import output
 from mcpeanut.runtime_context import runtime_context
-from mcpeanut.spinner import Spinner
+
 from mcpeanut.tools import ToolExecutor
 from mcpeanut.providers import ProviderMessage, ProviderClient
 from .config import AgentConfig
@@ -112,47 +112,36 @@ class Agent:
             f"Starting runner loop (max_iterations={self.config.max_iterations})."
         )
 
-        spinner = None
+        with output.spinner("MCPeanut is working"):
+            try:
+                result = self._run_loop()
 
-        # Read off `output` rather than the frozen config constant,
-        # so --silent can actually turn the spinner off.
-        if output.show_spinner:
-            spinner = Spinner("MCPeanut is working")
-            spinner.start()
+                _logger.info(
+                    "Agent run completed.",
+                    extra={
+                        "event": "agent_run_completed",
+                        "success": True,
+                        "result_preview": result[:200],
+                    },
+                )
 
-        try:
-            result = self._run_loop()
+                return result
 
-            _logger.info(
-                "Agent run completed.",
-                extra={
-                    "event": "agent_run_completed",
-                    "success": True,
-                    "result_preview": result[:200],
-                },
-            )
+            except Exception as exc:
 
-            return result
+                _logger.exception(
+                    "Agent run failed (model=%s): %s",
+                    self.get_model_name(),
+                    exc,
+                    extra={
+                        "event": "agent_run_failed",
+                        "model": self.get_model_name(),
+                        "error": str(exc),
+                        "prompt_preview": prompt[:200],
+                    },
+                )
 
-        except Exception as exc:
-
-            _logger.exception(
-                "Agent run failed (model=%s): %s",
-                self.get_model_name(),
-                exc,
-                extra={
-                    "event": "agent_run_failed",
-                    "model": self.get_model_name(),
-                    "error": str(exc),
-                    "prompt_preview": prompt[:200],
-                },
-            )
-
-            raise
-
-        finally:
-            if spinner is not None:
-                spinner.stop()
+                raise
 
     # ========================================================
     # Agent loop

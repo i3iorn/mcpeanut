@@ -214,12 +214,16 @@ class Orchestrator:
                 },
             )
 
-            return self._run_with_context(
-                prompt=prompt,
-                session_context=session_context,
-                run_id=run_id,
-                logger=logger,
-            )
+            # Same progress affordance as the plain runner loop: one
+            # spinner reflects the whole pipeline, planning through
+            # synthesis, exactly the way Agent.run presents itself.
+            with output.spinner("MCPeanut is working"):
+                return self._run_with_context(
+                    prompt=prompt,
+                    session_context=session_context,
+                    run_id=run_id,
+                    logger=logger,
+                )
 
     def _run_with_context(
         self,

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
-import urllib.error
-import urllib.request
 from typing import Any
+
+import httpx
 
 import mcpeanut
 from mcpeanut.logging import get_logger
@@ -19,14 +19,19 @@ class HttpTransport:
     "Streamable HTTP" transport: every JSON-RPC message is
     POSTed to the server's endpoint and the reply is read back
     from the HTTP response body. A session id returned by the
-    server (via the `Mcp-Session-Id` header, typically on the
-    response to `initialize`) is remembered and sent back on
+    server (via the ``Mcp-Session-Id`` header, typically on the
+    response to ``initialize``) is remembered and sent back on
     every subsequent request, as the spec requires.
 
     Server-initiated SSE streams (the other half of that
     transport, used for out-of-band server-to-client messages)
-    are intentionally not implemented — mcpeanut only needs
+    are intentionally not implemented -- mcpeanut only needs
     synchronous request/response tool calls.
+
+    Under the hood an ``httpx.Client`` is used, which maintains
+    a connection pool so that repeated requests to the same
+    server reuse the underlying TCP connection rather than
+    performing a fresh handshake for every JSON-RPC call.
     """
 
     def __init__(
@@ -41,16 +46,17 @@ class HttpTransport:
         self.timeout = timeout
 
         self._session_id: str | None = None
+        self._client: httpx.Client | None = None
 
     def start(self) -> None:
-        # Nothing to establish up front; the first request
-        # opens the connection.
-        pass
+        self._client = httpx.Client(
+            timeout=httpx.Timeout(self.timeout),
+        )
 
     def close(self) -> None:
-        # Plain request/response HTTP calls hold no persistent
-        # connection to release.
-        pass
+        if self._client is not None:
+            self._client.close()
+            self._client = None
 
     def _post(
         self,
@@ -58,6 +64,11 @@ class HttpTransport:
         *,
         expect_response: bool,
     ) -> dict[str, Any] | None:
+
+        if self._client is None:
+            raise RuntimeError(
+                "HTTP transport not started."
+            )
 
         body = json.dumps(message).encode("utf-8")
 
@@ -73,13 +84,6 @@ class HttpTransport:
 
         method = message.get("method")
 
-        request = urllib.request.Request(
-            self.url,
-            data=body,
-            headers=headers,
-            method="POST",
-        )
-
         _logger.debug(
             "Posting MCP message.",
             extra={
@@ -92,46 +96,32 @@ class HttpTransport:
         )
 
         try:
-            with urllib.request.urlopen(
-                request,
-                timeout=self.timeout,
-            ) as response:
+            response = self._client.post(
+                self.url,
+                content=body,
+                headers=headers,
+            )
 
-                session_id = response.headers.get(
-                    "Mcp-Session-Id"
+            session_id = response.headers.get("Mcp-Session-Id")
+
+            if session_id and session_id != self._session_id:
+                _logger.debug(
+                    "Adopted MCP session id.",
+                    extra={
+                        "event": "http_transport_session_id_set",
+                        "url": self.url,
+                    },
                 )
+                self._session_id = session_id
 
-                if session_id and session_id != self._session_id:
-                    _logger.debug(
-                        "Adopted MCP session id.",
-                        extra={
-                            "event": "http_transport_session_id_set",
-                            "url": self.url,
-                        },
-                    )
-                    self._session_id = session_id
+            if not expect_response:
+                return None
 
-                if not expect_response:
-                    return None
+            raw_body = response.text
 
-                raw_body = response.read().decode("utf-8")
+        except httpx.HTTPStatusError as exc:
 
-        except urllib.error.HTTPError as exc:
-
-            # Reading the error body is itself another network
-            # operation — if the server drops the connection right
-            # after sending the error status, this can raise its
-            # own OSError. That must still surface as the same
-            # RuntimeError the caller expects, just without a body,
-            # rather than an unhandled exception that masks the
-            # original HTTP status entirely.
-            try:
-                raw_body = exc.read().decode(
-                    "utf-8",
-                    errors="replace",
-                )
-            except OSError:
-                raw_body = ""
+            raw_body = exc.response.text or str(exc.response.status_code)
 
             _logger.warning(
                 "MCP server returned an HTTP error.",
@@ -139,17 +129,17 @@ class HttpTransport:
                     "event": "http_transport_http_error",
                     "url": self.url,
                     "method": method,
-                    "status": exc.code,
-                    "body": raw_body or exc.reason,
+                    "status": exc.response.status_code,
+                    "body": raw_body,
                 },
             )
 
             raise RuntimeError(
-                f"MCP server returned HTTP {exc.code}: "
-                f"{raw_body or exc.reason}"
+                f"MCP server returned HTTP {exc.response.status_code}: "
+                f"{raw_body}"
             ) from exc
 
-        except urllib.error.URLError as exc:
+        except httpx.HTTPError as exc:
 
             _logger.warning(
                 "Unable to reach MCP server.",
@@ -157,13 +147,13 @@ class HttpTransport:
                     "event": "http_transport_unreachable",
                     "url": self.url,
                     "method": method,
-                    "error": str(exc.reason),
+                    "error": str(exc),
                 },
             )
 
             raise RuntimeError(
                 f"Unable to reach MCP server at {self.url}: "
-                f"{exc.reason}"
+                f"{exc}"
             ) from exc
 
         return self._parse_body(raw_body)
@@ -173,7 +163,7 @@ class HttpTransport:
         """
         Parse a response body that is either a plain JSON
         object, or a single Server-Sent Events frame carrying
-        one `data:` JSON payload (both are valid under the MCP
+        one ``data:`` JSON payload (both are valid under the MCP
         Streamable HTTP transport for a single request/response
         exchange).
         """

@@ -62,7 +62,7 @@ class ToolDefinition:
 
         Rendering a tool into a particular provider's schema is
         that provider adapter's job — see, for Ollama,
-        `runner.providers.ollama_client.tools.to_ollama_tools`.
+        `mcpeanut.providers.ollama.tools.to_ollama_tools`.
         """
 
         return {
@@ -70,3 +70,44 @@ class ToolDefinition:
             "description": self.description,
             "input_schema": self.input_schema,
         }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "ToolDefinition":
+        """Recreate a tool from its neutral `to_dict()` form.
+
+        The inverse of `to_dict()`: anything written with one wire
+        back out with the other. Kept on ToolDefinition so the
+        neutral format has a single owner — callers (the eval
+        dataset loader, a future `--tools` import) read recorded
+        tool definitions back through the same shape that produced
+        them instead of reaching into the fields themselves.
+        """
+
+        if not isinstance(data, dict):
+            raise ValueError("a tool definition must be an object")
+
+        name = data.get("name")
+
+        if not name:
+            raise ValueError("a tool definition has no name")
+
+        name = str(name).strip()
+
+        if not name:
+            raise ValueError("a tool definition has an empty name")
+
+        description = data.get("description", "")
+
+        if not isinstance(description, str):
+            description = str(description)
+
+        input_schema = data.get("input_schema") or {}
+
+        if not isinstance(input_schema, dict):
+            input_schema = {}
+
+        return cls(
+            name=name,
+            description=description,
+            input_schema=input_schema,
+        )

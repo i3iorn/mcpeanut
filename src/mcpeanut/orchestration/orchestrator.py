@@ -23,6 +23,7 @@ from .planner import Planner
 from .replan import build_replan_context
 from .step_executor import StepExecutor
 from .synthesizer import Synthesizer
+from .gatekeeper import Gatekeeper
 from .tool_matcher import ToolMatcher
 
 
@@ -110,6 +111,11 @@ class Orchestrator:
             executor=self.executor,
             config=config,
             training_example_writer=self.training_example_writer,
+        )
+
+        self.gatekeeper = Gatekeeper(
+            config=config,
+            confidence_threshold=0.75,
         )
 
     # ========================================================
@@ -299,6 +305,44 @@ class Orchestrator:
 
         self._display_plan(plan)
 
+        # Gatekeeper pre-execution evaluation
+        proceed, plan_conf, plan_reason = self.gatekeeper.evaluate_plan(
+            plan, prompt
+        )
+        if not proceed:
+            _logger.info(
+                "Gatekeeper blocked execution.",
+                extra={"event": "gatekeeper_blocked", "reason": plan_reason},
+            )
+            if self.gatekeeper.trigger_replan_loop(
+                reason=plan_reason, user_request=prompt
+            ):
+                replans_used += 1
+                # Re-plan with user feedback folded into prompt
+                try:
+                    revised = self.planner.replan(
+                        prompt=f"{prompt}\n\nFeedback from gatekeeper: {plan_reason}",
+                        tools=self.tools,
+                        failure_context=plan_reason,
+                        session_context=None,
+                    )
+                    plan = revised
+                    self._display_plan(plan)
+                except PlanningError:
+                    return OrchestrationResult(
+                        success=False,
+                        answer=f"Gatekeeper blocked and re-plan failed: {plan_reason}",
+                        plan=plan,
+                        run_id=run_id,
+                    )
+            else:
+                return OrchestrationResult(
+                    success=False,
+                    answer=f"Gatekeeper blocked: {plan_reason}",
+                    plan=plan,
+                    run_id=run_id,
+                )
+
         while True:
             if stop is not None and stop.requested:
                 return self._stopped_result(
@@ -404,7 +448,56 @@ class Orchestrator:
             generation=generation,
         )
 
+        # Gatekeeper post-execution evaluation
+        result_for_gate = OrchestrationResult(
+            success=True,
+            answer=answer,
+            plan=plan,
+            step_results=context.all_results(),
+            replans_used=replans_used,
+            run_id=run_id,
+        )
+        proceed, ans_conf, ans_reason = self.gatekeeper.evaluate_answer(
+            result_for_gate, prompt
+        )
+        if not proceed:
+            _logger.info(
+                "Gatekeeper blocked final answer.",
+                extra={"event": "gatekeeper_blocked_post", "reason": ans_reason},
+            )
+            if self.gatekeeper.trigger_replan_loop(
+                reason=ans_reason, user_request=prompt
+            ):
+                replans_used += 1
+                try:
+                    revised_plan = self.planner.replan(
+                        prompt=f"{prompt}\n\nFeedback from gatekeeper: {ans_reason}",
+                        tools=self.tools,
+                        failure_context=ans_reason,
+                        session_context=None,
+                    )
+                    # Re-run with revised plan (simplified loop)
+                    return self.run(
+                        prompt=prompt,
+                        session_context=None,
+                        stop=stop,
+                    )
+                except PlanningError:
+                    pass
+            # If user declines or re-plan fails, return blocked result
+            result_for_gate.success = False
+            result_for_gate.answer = f"Gatekeeper blocked final answer: {ans_reason}"
+
         output.verbosity(1, "Run completed successfully.")
+
+        if result_for_gate.success == False:
+            self._log_run_completed(
+                logger,
+                success=False,
+                replans_used=replans_used,
+                step_count=len(plan.steps),
+            )
+            return result_for_gate
 
         self._log_run_completed(
             logger,

@@ -1,5 +1,6 @@
 import threading
 import time
+from dataclasses import replace
 from .recursion import RecursionGuard
 from ..policy.selector import ListenerSelector
 from ..policy.rules import ListenerPolicy
@@ -149,11 +150,15 @@ class HookEngine:
         now = time.time()
 
         for listener in listeners:
-            if not c.policy.allow(listener, ctx, now):
+            # For sync execution, mutation is safe (serialized by
+            # thread-local design). For async, use a copy to avoid
+            # concurrent mutation of the registered spec.
+            is_async = not listener.is_sync
+            listener_exec = replace(listener) if is_async and listener.ttl is not None else listener
+
+            if not c.policy.allow(listener_exec, ctx, now):
                 continue
 
-            # TTL mutation applies to the registered spec; concurrent
-            # sync execution is serialized by the engine's design.
             if listener.ttl is not None:
                 listener.ttl -= 1
 
@@ -183,7 +188,7 @@ class HookEngine:
                     self._listeners,
                 )
             else:
-                async_listeners.append(listener)
+                async_listeners.append(listener_exec)
 
         if async_listeners:
             schedule_async(async_listeners, ctx, c.exec_async)

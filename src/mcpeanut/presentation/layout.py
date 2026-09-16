@@ -75,7 +75,7 @@ class Box:
 
         remaining = max(
             0,
-            available - self.text.width(label) + 1,
+            available - self.text.width(label),
         )
 
         return (

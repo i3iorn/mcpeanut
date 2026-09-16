@@ -236,6 +236,10 @@ class TCPTransport:
             raise RuntimeError(self._reader_error)
 
         request_id = message.get("id")
+        if request_id is None:
+            import uuid
+            request_id = str(uuid.uuid4())
+            message = {**message, "id": request_id}
 
         response_queue: queue.Queue = queue.Queue(maxsize=1)
 

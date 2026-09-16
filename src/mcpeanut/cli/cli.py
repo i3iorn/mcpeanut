@@ -288,7 +288,7 @@ def main() -> int:
         # ----------------------------------------------------
         # Interactive mode
         # ----------------------------------------------------
-        sink = FileFeedbackSink(Path("feedback.log"))
+        sink = FileFeedbackSink(Path.cwd() / "feedback.log")
 
         interactive_shell(
             model=args.model,

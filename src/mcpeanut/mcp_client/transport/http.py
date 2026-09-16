@@ -75,7 +75,7 @@ class HttpTransport:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
-            "User-Agent": f"MCPeanut v{mcpeanut.__version__}",
+            "User-Agent": "mcpeanut",
             **self.headers,
         }
 

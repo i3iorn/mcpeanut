@@ -26,6 +26,18 @@ class ToolRegistry:
     def tools(self) -> dict[str, ToolDefinition]:
         return self._tools
 
+    @property
+    def definitions(self) -> tuple[ToolDefinition, ...]:
+        """Every tool, in registration order.
+
+        The read-only face of the registry: consumers that only
+        want to display or hand tools to a provider use this
+        rather than reaching into the backing dict, which stays
+        private to the registry's own operations.
+        """
+
+        return tuple(self._tools.values())
+
     @classmethod
     def from_mcp(
         cls,

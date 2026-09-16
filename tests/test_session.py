@@ -36,6 +36,7 @@ class FakeAgentRunner:
         self.raise_on_switch: Exception | None = None
         self.raise_on_run: Exception | None = None
         self.mcp = FakeMcp()
+        self._turn_history: list[tuple[str, str]] = []
 
     def with_new_model(self, requested_model: str):
         new_agent = FakeAgentRunner()
@@ -76,7 +77,7 @@ class FakeCommandHandler:
     drive InteractiveSession.run() through the runner-run path
     without a real CommandHandler."""
 
-    def handle(self, prompt, last_answer, *, context_length, max_output_tokens):
+    def handle(self, prompt, last_answer, *, context_length, max_output_tokens, turn_history=None):
         return CommandResult(handled=False, pass_to_agent=True)
 
 

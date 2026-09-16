@@ -14,7 +14,13 @@ from mcpeanut.logging import get_logger
 from ..orchestration import OrchestrationConfig
 
 _logger = get_logger("cli")
-RESOLVED_SERVER_FILE = None
+# Resolved server file tracked for /reload support. Only written
+# by _build_server_configs; read by interactive commands.
+_RESOLVED_SERVER_FILE: str | None = None
+
+
+def get_resolved_server_file() -> str | None:
+    return _RESOLVED_SERVER_FILE
 
 
 def _build_logging_config(args) -> LoggingConfig:
@@ -45,7 +51,7 @@ def _build_server_configs(
     """
 
     configs: list[ServerConfig] = []
-    global RESOLVED_SERVER_FILE
+    global _RESOLVED_SERVER_FILE
 
     if args.servers_file:
 
@@ -53,7 +59,7 @@ def _build_server_configs(
             configs.extend(
                 load_server_configs(args.servers_file)
             )
-            RESOLVED_SERVER_FILE = args.servers_file
+            _RESOLVED_SERVER_FILE = args.servers_file
         except ValueError as exc:
             parser.error(str(exc))
 
@@ -88,7 +94,7 @@ def _build_server_configs(
                 configs.extend(
                     load_server_configs(persisted_servers_file)
                 )
-                RESOLVED_SERVER_FILE = persisted_servers_file
+                _RESOLVED_SERVER_FILE = persisted_servers_file
             except ValueError as exc:
                 parser.error(
                     "Failed to load the persisted servers-file "

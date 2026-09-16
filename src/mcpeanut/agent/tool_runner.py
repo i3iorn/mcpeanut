@@ -66,19 +66,16 @@ class ToolRunner:
                 name=tool_call.name,
             )
 
-    def _validate_tool_call(self, tool_call: object) -> bool:
-        if not isinstance(tool_call, ToolCall):
-            _logger.warning(
-                "Invalid tool call received.",
-                extra={
-                    "event": "agent_invalid_tool_call",
-                    "tool_call_repr": repr(tool_call),
-                },
-            )
-            return False
-        return True
+    def _execute_tool(self, tool_call: ToolCall) -> MCPToolResult:
+        """Execute one tool call, wrapping failures as results.
 
-    def _run_single_tool(self, tool_call: ToolCall) -> MCPToolResult:
+        ToolExecutor.execute already handles expected tool failures
+        (unknown tool, invalid arguments) by returning an error
+        result; the try/except below is only for exceptions it was
+        never meant to produce, so the turn is still answered rather
+        than aborted.
+        """
+
         _logger.debug(
             "Calling tool.",
             extra={
@@ -88,8 +85,9 @@ class ToolRunner:
                 "signature": tool_call.signature,
             },
         )
+
         try:
-            return self.executor.execute(tool_call)
+            result = self.executor.execute(tool_call)
         except Exception as exc:
             _logger.exception(
                 "Tool raised unexpected exception.",
@@ -99,32 +97,18 @@ class ToolRunner:
                     "error": str(exc),
                 },
             )
-            return MCPToolResult.error(
+            result = MCPToolResult.error(
                 f"Tool '{tool_call.name}' failed: {exc}"
             )
 
-    def _log_tool_result(self, result: MCPToolResult, tool_name: str = "") -> None:
         _logger.info(
             "Tool execution completed.",
             extra={
                 "event": "agent_tool_call_completed",
-                "tool_name": tool_name,
+                "tool_name": tool_call.name,
                 "is_error": result.is_error,
-                "result_preview": result.text[:200] if hasattr(result, 'text') else '',
+                "result_preview": result.text[:200],
             },
         )
 
-    def _execute_tool(
-        self,
-        tool_call: object,
-    ) -> MCPToolResult:
-        """Execute a single tool call."""
-
-        if not self._validate_tool_call(tool_call):
-            return MCPToolResult.error(
-                "The model returned an invalid tool call."
-            )
-
-        result = self._run_single_tool(tool_call)
-        self._log_tool_result(result, tool_name=tool_call.name)
         return result

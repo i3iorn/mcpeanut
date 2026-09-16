@@ -300,9 +300,10 @@ help_command = InteractiveCommand(
 # ----------------------------------------------------------------------
 
 def reload_fn(command_input: CommandInput) -> CommandResult:
-    from ...base import RESOLVED_SERVER_FILE
+    from ...base import get_resolved_server_file
 
-    if RESOLVED_SERVER_FILE is None:
+    server_file = get_resolved_server_file()
+    if server_file is None:
         return CommandResult(
             handled=True,
             message=[
@@ -313,7 +314,7 @@ def reload_fn(command_input: CommandInput) -> CommandResult:
         )
 
     try:
-        server_configs = load_server_configs(RESOLVED_SERVER_FILE)
+        server_configs = load_server_configs(server_file)
     except ValueError as exc:
         return CommandResult(
             handled=True,
@@ -323,7 +324,7 @@ def reload_fn(command_input: CommandInput) -> CommandResult:
 
     return CommandResult(
         handled=True,
-        message=[f"Reloaded {len(server_configs)} server(s) from {RESOLVED_SERVER_FILE}."],
+        message=[f"Reloaded {len(server_configs)} server(s) from {server_file}."],
         # InteractiveSession has no reference to `RESOLVED_SERVER_FILE`
         # or the loader, so — like /model's switch — this hands the
         # loaded configs to the session via `state` and lets it apply

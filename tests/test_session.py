@@ -63,7 +63,7 @@ class FakeAgentRunner:
     def reload_servers(self, configs: list) -> list:
         return self.mcp.load_servers(configs) or []
 
-    def run(self, prompt: str) -> str:
+    def run(self, prompt: str, *, stop=None) -> str:
         if self.raise_on_run is not None:
             raise self.raise_on_run
         return f"answer to: {prompt}"

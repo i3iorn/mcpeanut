@@ -8,6 +8,7 @@ from ..config import DEFAULT_PROVIDER, OrchestrationConfig
 from ..logging import get_logger, run_context
 from mcpeanut.mcp_client import MCPServerManager
 from mcpeanut.output import output
+from mcpeanut.stop import StopRequest
 
 from .context import RunContext
 from .example_writer import ToolMatcherTrainingWriter
@@ -193,12 +194,15 @@ class Orchestrator:
         prompt: str,
         *,
         session_context: str | None = None,
+        stop: StopRequest | None = None,
     ) -> OrchestrationResult:
         """
         Execute a complete orchestration run.
 
         A run may contain multiple plan generations if execution
-        failures trigger replanning.
+        failures trigger replanning. `stop`, when given, is checked
+        before planning, at every replan-loop iteration, and before
+        synthesis; a requested stop raises StopRequested there.
         """
         logger = get_logger("orchestration")
 
@@ -223,6 +227,7 @@ class Orchestrator:
                     session_context=session_context,
                     run_id=run_id,
                     logger=logger,
+                    stop=stop,
                 )
 
     def _run_with_context(
@@ -232,6 +237,7 @@ class Orchestrator:
         session_context: str | None,
         run_id: str,
         logger,
+        stop: StopRequest | None = None,
     ) -> OrchestrationResult:
         replans_used = 0
         generation = 0
@@ -239,6 +245,9 @@ class Orchestrator:
         context = RunContext()
 
         output.verbosity(1, "Planning...")
+
+        if stop is not None:
+            stop.raise_if_requested()
 
         try:
             plan = self.planner.plan(
@@ -266,6 +275,9 @@ class Orchestrator:
         self._display_plan(plan)
 
         while True:
+            if stop is not None:
+                stop.raise_if_requested()
+
             plan_context = RunContext()
 
             try:
@@ -330,6 +342,9 @@ class Orchestrator:
             break
 
         output.verbosity(1, "Synthesizing final answer...")
+
+        if stop is not None:
+            stop.raise_if_requested()
 
         answer = self.synthesizer.synthesize(
             prompt,

@@ -3,7 +3,9 @@ from collections.abc import Callable
 from .command_handler import CommandHandler
 from .agent_runner import AgentRunner
 from .commands import COMMAND_REGISTRY, CommandResult
+from .stop_control import KeyStopWatcher
 from mcpeanut.output import output
+from mcpeanut.stop import StopRequest, StopRequested
 from ...logging import get_logger
 
 _logger = get_logger(__name__)
@@ -134,10 +136,30 @@ class InteractiveSession:
                 continue
 
             try:
-                self.last_answer = self.runner.run(prompt)
+                # A fresh stop flag per turn, watched only for the
+                # duration of the run: pressing Escape asks the
+                # workflow to unwind at its next checkpoint, then we
+                # fall back through to the prompt.
+                stop = StopRequest()
+
+                with KeyStopWatcher(stop):
+                    self.last_answer = self.runner.run(prompt, stop=stop)
 
                 output.response(str(self.last_answer), width=self.columns)
                 self._publish(str(self.last_answer))
+
+            except StopRequested:
+
+                _logger.info(
+                    "Interactive run cancelled by the user.",
+                    extra={
+                        "event": "interactive_run_cancelled",
+                        "prompt": prompt,
+                    },
+                )
+
+                output.error("Stopped the current request.")
+                self._publish("Stopped the current request.")
 
             except KeyboardInterrupt:
                 output.error("Operation interrupted.")

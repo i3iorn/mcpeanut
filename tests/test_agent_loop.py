@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import datetime
 
+import pytest
+
 from mcpeanut.agent.agent import Agent
 from mcpeanut.messages import ASSISTANT_ROLE, TOOL_ROLE, NeutralToolCall
+from mcpeanut.stop import StopRequest, StopRequested
 from mcpeanut.tools import ToolRegistry, ToolExecutor
 from mcpeanut.agent.config import AgentConfig
 
-from fakes import FakeMCP, FakeMessage, FakeProvider, text_result, tool_def
+from fakes import FakeMCP, FakeMessage, FakeProvider, StopOnReplyProvider, text_result, tool_def
 
 
 def build_agent(replies, *, tools=("search",), max_iterations=5, results=None):
@@ -223,6 +226,53 @@ def test_iteration_limit_is_reported():
     )
 
     assert "maximum number of" in agent.run("go")
+
+
+def test_pre_requested_stop_raises_without_calling_the_provider():
+    """A stop that lands before the run even starts must be honored
+    at the very first checkpoint: no model call, no tool runs."""
+
+    agent, provider, _ = build_agent([FakeMessage(content="done")])
+
+    stop = StopRequest()
+    stop.request_stop()
+
+    with pytest.raises(StopRequested):
+        agent.run("hi", stop=stop)
+
+    assert provider.calls == []
+
+
+def test_a_stop_during_a_tool_call_breaks_out_before_the_next_model_call():
+    """Escape pressed while a tool executes should not cancel the
+    tool that's already running — it stops the loop at the next
+    iteration boundary, before any further model call."""
+
+    call = NeutralToolCall(id="call_0_abc", name="search", arguments={})
+
+    stop = StopRequest()
+    provider = StopOnReplyProvider(
+        stop,
+        [FakeMessage(tool_calls=(call,)), FakeMessage(content="done")],
+    )
+
+    registry = ToolRegistry([tool_def("search")])
+    mcp = FakeMCP(results={"search": text_result("search ran")})
+    executor = ToolExecutor(mcp=mcp, registry=registry)
+
+    agent = Agent(
+        provider=provider,
+        executor=executor,
+        config=AgentConfig(max_iterations=5),
+    )
+
+    with pytest.raises(StopRequested):
+        agent.run("go", stop=stop)
+
+    # The tool call that was already in flight completed...
+    assert [name for name, _ in mcp.calls] == ["search"]
+    # ...but the loop stopped instead of paying for another model call.
+    assert len(provider.calls) == 1
 
 
 class FlakyThenHealthyMCP:

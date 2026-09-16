@@ -3,6 +3,7 @@ from __future__ import annotations
 from mcpeanut.logging import get_logger
 from mcpeanut.output import output
 from mcpeanut.runtime_context import runtime_context
+from mcpeanut.stop import StopRequest, StopRequested
 
 from mcpeanut.tools import ToolExecutor
 from mcpeanut.providers import ProviderMessage, ProviderClient
@@ -79,8 +80,15 @@ class Agent:
     def run(
         self,
         prompt: str,
+        *,
+        stop: StopRequest | None = None,
     ) -> str:
-        """Run the runner against a user prompt."""
+        """Run the runner against a user prompt.
+
+        `stop`, when given, is checked at the top of every loop
+        iteration; a requested stop raises StopRequested there
+        instead of making another model call.
+        """
 
         _logger.info(
             "Agent run started.",
@@ -114,7 +122,7 @@ class Agent:
 
         with output.spinner("MCPeanut is working"):
             try:
-                result = self._run_loop()
+                result = self._run_loop(stop)
 
                 _logger.info(
                     "Agent run completed.",
@@ -126,6 +134,19 @@ class Agent:
                 )
 
                 return result
+
+            except StopRequested:
+
+                _logger.info(
+                    "Agent run cancelled by the user.",
+                    extra={
+                        "event": "agent_run_cancelled",
+                        "model": self.get_model_name(),
+                        "prompt_preview": prompt[:200],
+                    },
+                )
+
+                raise
 
             except Exception as exc:
 
@@ -147,10 +168,16 @@ class Agent:
     # Agent loop
     # ========================================================
 
-    def _run_loop(self) -> str:
+    def _run_loop(
+        self,
+        stop: StopRequest | None = None,
+    ) -> str:
         """Run the model/tool loop."""
 
         for iteration in range(self.config.max_iterations):
+
+            if stop is not None:
+                stop.raise_if_requested()
 
             _logger.debug(
                 "Agent iteration started.",

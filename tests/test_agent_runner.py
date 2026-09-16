@@ -25,7 +25,7 @@ class FakeOrchestrator:
         self.config = _FakeOrchestrationConfig(context_max_chars)
         self.calls: list[tuple[str, str | None]] = []
 
-    def run(self, prompt: str, *, session_context: str | None = None):
+    def run(self, prompt: str, *, session_context: str | None = None, stop=None):
         self.calls.append((prompt, session_context))
         return _FakeOrchestrationResult(answer=f"answer to: {prompt}")
 

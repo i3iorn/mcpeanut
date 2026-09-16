@@ -2,13 +2,23 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from mcpeanut.messages import NeutralToolCall
+from mcpeanut.stop import StopRequest, StopRequested
 from mcpeanut.tools import ToolDefinition, ToolRegistry
 from mcpeanut.config import OrchestrationConfig
 from mcpeanut.mcp_client import MCPToolResult
 from mcpeanut.orchestration import Orchestrator
 
-from fakes import FakeMCP, FakeMessage, FakeProvider, text_result, tool_def
+from fakes import (
+    FakeMCP,
+    FakeMessage,
+    FakeProvider,
+    StopOnReplyProvider,
+    text_result,
+    tool_def,
+)
 
 
 def build_orchestrator(
@@ -695,3 +705,63 @@ def test_the_step_stays_the_last_thing_the_matcher_reads():
     assert content.index("the original request") < content.index("prior steps")
     assert content.index("prior steps") < content.index("Step: do the step")
     assert content.rstrip().endswith("Step: do the step")
+
+
+# ======================================================================
+# Cooperative stop / cancellation
+# ======================================================================
+
+
+def test_pre_requested_stop_prevents_planning():
+    """A stop that lands before the run starts must be honored at
+    the first checkpoint, before any stage provider is ever called."""
+
+    orchestrator, _ = build_orchestrator()
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    stop = StopRequest()
+    stop.request_stop()
+
+    with pytest.raises(StopRequested):
+        orchestrator.run("do the thing", stop=stop)
+
+    assert orchestrator.planner_client.calls == []
+
+
+def test_stop_during_step_execution_prevents_synthesis():
+    """Escape pressed while a step is executing should not cancel
+    the step that's already running; it stops the pipeline before
+    the synthesizer is called, so the user's prompt is not lost."""
+
+    orchestrator, mcp = build_orchestrator()
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+
+    stop = StopRequest()
+
+    orchestrator.tool_matcher_client = StopOnReplyProvider(
+        stop,
+        [FakeMessage(tool_calls=(call,))],
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="final answer")]
+    )
+
+    with pytest.raises(StopRequested):
+        orchestrator.run("do the thing", stop=stop)
+
+    # The tool call that was already in flight completed...
+    assert mcp.calls == [("search", {})]
+    # ...but synthesis never happened.
+    assert orchestrator.synthesizer_client.calls == []

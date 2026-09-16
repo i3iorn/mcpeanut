@@ -3,6 +3,7 @@ from mcpeanut.config import ServerConfig
 from mcpeanut.logging import get_logger
 from mcpeanut.mcp_client import MCPServerManager
 from mcpeanut.orchestration import Orchestrator
+from mcpeanut.stop import StopRequest
 from mcpeanut.tools import ToolRegistry
 
 _logger = get_logger("interactive_shell.agent_runner")
@@ -108,15 +109,16 @@ class AgentRunner:
             },
         )
 
-    def run(self, prompt: str) -> str:
+    def run(self, prompt: str, *, stop: StopRequest | None = None) -> str:
         if self.orchestrator is not None:
             answer = self.orchestrator.run(
                 prompt,
                 session_context=self._render_session_context(),
+                stop=stop,
             ).answer
             self._turn_history.append((prompt, answer))
             return answer
-        return self.agent.run(prompt)
+        return self.agent.run(prompt, stop=stop)
 
     def _render_session_context(self) -> str | None:
         """Summarize prior turns for the planner.

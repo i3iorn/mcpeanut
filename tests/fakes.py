@@ -103,6 +103,30 @@ class FakeProvider:
         return reply
 
 
+class StopOnReplyProvider(FakeProvider):
+    """A FakeProvider that requests a stop right after every reply.
+
+    Models the user pressing Escape just as a model call returns:
+    the run then raises StopRequested at its next loop checkpoint
+    instead of making another model call.
+    """
+
+    def __init__(self, stop, replies: Sequence[FakeMessage], **kwargs) -> None:
+        super().__init__(replies, **kwargs)
+        self.stop = stop
+
+    def chat(
+        self,
+        messages: Sequence[ConversationMessage],
+        tools: Sequence[ToolDefinition] = (),
+        *,
+        system: str | None = None,
+    ) -> FakeMessage:
+        reply = super().chat(messages, tools=tools, system=system)
+        self.stop.request_stop()
+        return reply
+
+
 @dataclass
 class FakeMCP:
     """An MCPToolCaller returning canned results by tool name.

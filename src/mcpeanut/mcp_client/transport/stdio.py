@@ -107,8 +107,13 @@ class StdioTransport:
                 exc_info=True,
             )
 
-        # Terminate quickly and join the reader first to avoid
-        # hang when stdout is still open.
+        # Graceful termination first, then forceful kill.
+        try:
+            self.process.terminate()
+            self.process.wait(timeout=1)
+        except Exception:
+            pass
+
         try:
             self.process.kill()
         except Exception:

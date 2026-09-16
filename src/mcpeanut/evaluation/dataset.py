@@ -222,20 +222,9 @@ def _tool_definitions(raw_tools: Any) -> list[ToolDefinition]:
 
     for entry in raw_tools:
 
-        if not isinstance(entry, dict):
-            raise ValueError("a tool entry is not an object")
-
-        name = entry.get("name")
-
-        if not name:
-            raise ValueError("a tool entry has no name")
-
-        definitions.append(
-            ToolDefinition(
-                name=str(name),
-                description=str(entry.get("description", "")),
-                input_schema=entry.get("input_schema") or {},
-            )
-        )
+        # Rows carry the tools in the same neutral shape
+        # ToolDefinition.to_dict() writes, so the round-trip
+        # constructor owns the field handling.
+        definitions.append(ToolDefinition.from_dict(entry))
 
     return definitions

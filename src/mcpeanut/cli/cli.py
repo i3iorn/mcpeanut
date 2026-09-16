@@ -226,7 +226,15 @@ def main() -> int:
                         if result.stopped:
                             output.error("Stopped the current request.")
 
-                            if result.answer:
+                            if args.output_format == "json" and result.answer:
+                                payload = {
+                                    "answer": result.answer,
+                                    "model": args.model,
+                                    "provider": args.provider,
+                                    "stopped": True,
+                                }
+                                print(json.dumps(payload))
+                            elif result.answer:
                                 output.response(
                                     result.answer,
                                     width=args.columns,
@@ -246,14 +254,34 @@ def main() -> int:
                             executor=executor,
                             stop=stop,
                         )
-            except StopRequested:
+            except StopRequested as exc:
                 output.error("Stopped the current request.")
+
+                partial = getattr(exc, "partial_answer", None)
+
+                if args.output_format == "json" and partial:
+                    payload = {
+                        "answer": partial,
+                        "model": args.model,
+                        "provider": args.provider,
+                        "stopped": True,
+                    }
+                    print(json.dumps(payload))
+
                 return 130
 
-            output.response(
-                answer,
-                width=args.columns,
-            )
+            if args.output_format == "json":
+                payload = {
+                    "answer": answer,
+                    "model": args.model,
+                    "provider": args.provider,
+                }
+                print(json.dumps(payload))
+            else:
+                output.response(
+                    answer,
+                    width=args.columns,
+                )
 
             return 0
 

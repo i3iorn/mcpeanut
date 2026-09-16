@@ -445,6 +445,18 @@ def _add_output_arguments(
         ),
     )
 
+    parser.add_argument(
+        "--output-format",
+        choices=["text", "json"],
+        default="text",
+        help=(
+            "Format for the final answer in one-shot mode. 'json' "
+            "outputs a structured object with 'answer', 'model', and "
+            "'provider' fields, useful for programmatic use "
+            "(default: text)."
+        ),
+    )
+
     stop_group = parser.add_argument_group(
         "interactive",
         "How to cancel a running request.",

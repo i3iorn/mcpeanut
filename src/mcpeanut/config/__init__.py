@@ -62,10 +62,10 @@ from .user import (
 )
 
 # Provider construction deliberately does NOT live here. Every
-# provider adapter imports this package (e.g. ProviderConfig reads
+# provider adapter imports this package (e.g. ModelSettings reads
 # DEFAULT_REQUEST_TIMEOUT), so a factory here that imported the
 # adapters would be a circular import. It lives in
-# mcpeanut.runner.providers instead; this package owns only the
+# mcpeanut.providers instead; this package owns only the
 # `llm.provider` string, as DEFAULT_PROVIDER above.
 
 __all__ = [

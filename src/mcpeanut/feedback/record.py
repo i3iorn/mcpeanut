@@ -2,7 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum
 from typing import Any
+
+
+class FeedbackTag(str, Enum):
+    """Predefined tags for feedback ratings."""
+    CORRECT = "#correct"
+    INCORRECT = "#incorrect"
+    PARTIAL = "#partial"
+    UNCLEAR = "#unclear"
+    IMPROVED = "#improved"
+    OTHER = "#other"
 
 
 @dataclass(frozen=True)

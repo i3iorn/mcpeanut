@@ -14,6 +14,7 @@ from ..config import OrchestrationConfig
 from .models import Plan, PlanningError
 from ..logging import get_logger
 from mcpeanut.output import output
+from mcpeanut.feedback import ask_feedback
 
 _PLANNER_SYSTEM_PROMPT = """
 You are a planning assistant. Break the user's request into an
@@ -148,6 +149,12 @@ class Planner:
                     messages=messages,
                     tools=(),
                     system=with_runtime_context(_PLANNER_SYSTEM_PROMPT),
+                )
+
+                ask_feedback(
+                    prompt=messages[-1]["content"] if messages else "",
+                    answer=response.content,
+                    model=self.provider.model,
                 )
 
             except Exception as exc:

@@ -219,9 +219,15 @@ def _add_orchestration_arguments(
         ),
     )
 
-    # --log-file/--log-format/--log-level live in the "logging"
-    # group (_add_logging_arguments) since they're app-wide now,
-    # not orchestration-specific.
+    group.add_argument(
+        "--feedback-mode",
+        type=int,
+        action="store_true",
+        help=(
+            "Enables feedback mode that requests user feedback "
+            "after most operations"
+        ),
+    )
 
 
 def _add_model_arguments(

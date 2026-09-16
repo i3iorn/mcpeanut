@@ -7,6 +7,7 @@ from mcpeanut.stop import StopRequest, StopRequested
 
 from mcpeanut.tools import ToolExecutor
 from mcpeanut.providers import ProviderMessage, ProviderClient
+from mcpeanut.feedback import ask_feedback
 from .config import AgentConfig
 from .loop import AgentLoop
 from .conversation import Conversation
@@ -351,6 +352,17 @@ class Agent:
             system=self.conversation.system_prompt,
         )
         self._log_model_reply(response)
+        # Optional interactive feedback mode after every model call.
+        last_user_prompt = (
+            self.conversation.messages[-2]["content"]
+            if len(self.conversation.messages) >= 2
+            else ""
+        )
+        ask_feedback(
+            prompt=last_user_prompt or "",
+            answer=response.content,
+            model=self.get_model_name(),
+        )
         return response
 
     # ========================================================

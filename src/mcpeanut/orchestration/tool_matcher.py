@@ -14,6 +14,7 @@ from mcpeanut.runtime_context import with_runtime_context
 from mcpeanut.tools import ToolDefinition
 from ..logging import get_logger
 from mcpeanut.output import output
+from mcpeanut.feedback import ask_feedback
 
 _TOOL_MATCHER_SYSTEM_PROMPT = """
 You are a tool-calling assistant. Given one step of a larger
@@ -122,6 +123,12 @@ class ToolMatcher:
             messages=messages,
             tools=tools,
             system=tool_matcher_system_prompt(),
+        )
+
+        ask_feedback(
+            prompt=messages[-1]["content"] if messages else "",
+            answer=response.content,
+            model=self.provider.model,
         )
 
         messages.append(response.to_conversation_message())

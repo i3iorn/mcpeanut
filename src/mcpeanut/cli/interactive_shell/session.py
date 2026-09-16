@@ -97,7 +97,8 @@ class InteractiveSession:
                     max_output_tokens=self.runner.max_output_tokens,
                 )
 
-                _logger.info(*result.to_log())
+                class_name, payload = result.to_log()
+                _logger.info(class_name, **payload)
 
                 _logger.debug(
                     "Command handler classified the prompt.",
@@ -178,7 +179,7 @@ class InteractiveSession:
         `state` is how it asks the session to do that instead.
         """
 
-        requested_model = result.state.get("model")
+        requested_model = result.state.model
         new_agent = self.runner.agent.with_new_model(requested_model)
 
         if requested_model is not None:
@@ -197,7 +198,7 @@ class InteractiveSession:
                 )
                 output.error(str(exc))
 
-        server_configs = result.state.get("reload_servers")
+        server_configs = result.state.server_configs
 
         if server_configs is not None:
             try:

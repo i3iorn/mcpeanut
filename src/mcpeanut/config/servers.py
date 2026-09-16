@@ -7,6 +7,7 @@ from typing import Any, Union
 
 from .runtime import MCP_TOOL_CALL_TIMEOUT
 from ..logging import get_logger
+from urlps import parse_url
 
 _logger = get_logger("config.servers")
 
@@ -89,6 +90,16 @@ class RemoteServerConfig:
             raise ValueError(
                 f"Remote server '{self.name}' requires a url."
             )
+
+        try:
+            parsed = parse_url(self.url)
+            if not parsed.host:
+                raise ValueError("URL has no host")
+        except Exception as exc:
+            raise ValueError(
+                f"Remote server '{self.name}' has invalid URL "
+                f"'{self.url}': {exc}"
+            ) from exc
 
         if self.timeout <= 0:
             raise ValueError(

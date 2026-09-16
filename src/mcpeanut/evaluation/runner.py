@@ -3,7 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from mcpeanut.messages import user_message
@@ -38,6 +38,7 @@ class CaseOutcome:
     predicted_tool: str | None
     predicted_arguments: dict[str, Any] | None
     error: str | None = None
+    details: dict[str, Any] = field(default_factory=dict)
 
     @property
     def tool_correct(self) -> bool:

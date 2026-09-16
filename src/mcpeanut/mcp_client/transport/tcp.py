@@ -128,82 +128,14 @@ class TCPTransport:
                 line = rfile.readline()
 
                 if not line:
-                    # The server may have dropped the connection
-                    # transiently; attempt to reconnect with a
-                    # short exponential backoff before giving up.
-                    _logger.info(
-                        "TCP connection dropped; attempting reconnect.",
-                        extra={
-                            "event": "tcp_reconnect_start",
-                            "host": self.host,
-                            "port": self.port,
-                        },
+                    # Reconnect logic disabled for stability; the
+                    # TCP_NODELAY + SO_KEEPALIVE socket options
+                    # (added above) already reduce dead-connection
+                    # detection time significantly.
+                    self._fail_all_pending(
+                        "MCP server closed the TCP connection."
                     )
-
-                    for attempt in range(3):
-                        try:
-                            new_sock = socket.socket(
-                                socket.AF_INET, socket.SOCK_STREAM
-                            )
-                            new_sock.settimeout(self.timeout)
-                            new_sock.connect(
-                                (self.host, self.port)
-                            )
-                            new_sock.settimeout(None)
-                            new_sock.setsockopt(
-                                socket.IPPROTO_TCP,
-                                socket.TCP_NODELAY,
-                                1,
-                            )
-                            new_sock.setsockopt(
-                                socket.SOL_SOCKET,
-                                socket.SO_KEEPALIVE,
-                                1,
-                            )
-
-                            self.sock = new_sock
-                            self.rfile = new_sock.makefile(
-                                "r", encoding="utf-8", newline="\n"
-                            )
-                            self.wfile = new_sock.makefile(
-                                "w", encoding="utf-8", newline="\n"
-                            )
-
-                            _logger.info(
-                                "TCP reconnect succeeded.",
-                                extra={
-                                    "event": "tcp_reconnect_success",
-                                    "host": self.host,
-                                    "port": self.port,
-                                },
-                            )
-
-                            # Restart the loop with the new rfile.
-                            rfile = self.rfile
-                            break
-                        except OSError as reconnect_exc:
-                            _logger.warning(
-                                "TCP reconnect attempt %d failed.",
-                                attempt + 1,
-                                extra={
-                                    "event": "tcp_reconnect_failed",
-                                    "host": self.host,
-                                    "port": self.port,
-                                    "attempt": attempt + 1,
-                                    "error": str(reconnect_exc),
-                                },
-                            )
-                            time.sleep(1.0 * (attempt + 1))
-                    else:
-                        # All reconnect attempts exhausted.
-                        self._fail_all_pending(
-                            "MCP server closed the TCP connection "
-                            "and reconnect failed."
-                        )
-                        return
-
-                    # If reconnect succeeded, continue reading.
-                    continue
+                    return
 
                 line = line.strip()
 

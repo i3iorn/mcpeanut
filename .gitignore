@@ -243,4 +243,4 @@ cython_debug/
 
 # mcpeanut runtime output (see config/mcpeanut.yaml: logging.log_file)
 logs/
-
+config/mcp_servers.json

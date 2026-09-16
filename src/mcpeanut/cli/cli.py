@@ -50,28 +50,6 @@ def _start_and_get_tools(mcp: MCPServerManager) -> ToolRegistry:
     return ToolRegistry.from_mcp(mcp_tools)
 
 
-
-def _run_interactive(args, mcp, tools, orchestrator, executor) -> int:
-    sink = FileFeedbackSink(Path("feedback.log"))
-    interactive_shell(
-        model=args.model,
-        mcp=mcp,
-        tools=tools,
-        max_iterations=args.max_iterations,
-        context_length=args.context_length,
-        max_output_tokens=args.max_output_tokens,
-        columns=args.columns,
-        show_banner=not args.no_banner and not args.silent,
-        provider=args.provider,
-        orchestrator=orchestrator,
-        feedback_sink=sink,
-        ntfy_topic=args.ntfy_topic,
-        ntfy_server=parse_url(args.ntfy_server),
-        executor=executor,
-    )
-    return 0
-
-
 def main() -> int:
 
     argv = sys.argv[1:]

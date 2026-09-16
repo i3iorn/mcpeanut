@@ -57,12 +57,10 @@ class Agent:
         from dataclasses import replace
         from mcpeanut.providers.settings import ModelSettings
 
-        # Preserve all current provider settings but change the model.
         updated_config = replace(
             self.provider.config,
             model=requested_model,
         )
-        # Rebuild the same adapter class with the new settings.
         new_provider = self.provider.__class__(updated_config)
         return Agent(
             new_provider,
@@ -108,20 +106,7 @@ class Agent:
             },
         )
 
-        # The executor's "don't repeat a known failure" guard is
-        # meant to stop one run from looping on the same bad call,
-        # not to permanently blacklist it — but self.executor is
-        # built once in __init__ and outlives every run() call in
-        # an interactive session. Without this, a transient failure
-        # (a network blip, a momentarily unavailable server) in one
-        # turn would silently and permanently refuse a legitimate
-        # retry of the exact same call in any later, unrelated turn.
         self.executor.reset_failure_memory()
-
-        # Refreshed every run rather than once at construction: an
-        # interactive session can live for hours, and add_context()
-        # replacing the previous value on a repeat key keeps this
-        # from piling up one stale date per turn.
         self.conversation.add_context(runtime_context())
         self.conversation.add_user(prompt)
 
@@ -132,10 +117,6 @@ class Agent:
 
         with output.spinner("MCPeanut is working") as spinner:
             if stop is not None:
-                # Instant feedback: flip the spinner to "Stopping..."
-                # and abort the in-flight provider call the moment a
-                # stop is requested (watcher thread), not at the next
-                # checkpoint (workflow thread).
                 stop.add_on_stop(
                     lambda: spinner.update("Stopping current request")
                 )
@@ -145,13 +126,9 @@ class Agent:
                     stop.add_on_stop(abort)
 
             try:
-                # Delegate loop execution to AgentLoop (SRP separation).
                 loop = self._loop_class(self) if self._loop_class else AgentLoop(self)
                 result = loop.run(stop=stop)
 
-                # Distinguish a real answer from the iteration-limit
-                # message so the event log doesn't treat exhaustion
-                # as a successful run.
                 is_limit = result == self._iteration_limit_message()
 
                 _logger.info(
@@ -224,9 +201,7 @@ class Agent:
             # needs to see what it asked for alongside the results
             # that answer it.
             #
-            # A reply with neither text nor tool calls carries no
-            # information, so there is nothing to record; the
-            # empty-response handling below deals with it.
+            # Empty response: no content or tool calls to record.
             if not (response.is_empty and not response.has_tool_calls):
 
                 self.conversation.add_message(
@@ -321,7 +296,6 @@ class Agent:
     # ========================================================
 
     def _log_model_request(self) -> None:
-        """Log model request details."""
         output.verbosity(2,
             f"Sending {len(self.conversation.messages)} message(s) "
             f"to '{self.get_model_name()}'."
@@ -345,7 +319,6 @@ class Agent:
         )
 
     def _log_model_reply(self, response: ProviderMessage) -> None:
-        """Log model reply details."""
         _logger.debug(
             "Model replied.",
             extra={
@@ -369,7 +342,6 @@ class Agent:
         )
 
     def _ask_model(self) -> ProviderMessage:
-        """Ask Provider for the next runner response."""
         self._log_model_request()
         response = self.provider.chat(
             messages=self.conversation.messages,
@@ -384,14 +356,12 @@ class Agent:
     # ========================================================
 
     def _request_response(self) -> None:
-        """Ask the model to provide a usable response."""
 
         self.conversation.add_user(
             "Please provide a response to the user's request."
         )
 
     def _empty_response_message(self) -> str:
-        """Return the empty-response error."""
 
         return (
             "MCPeanut did not receive a usable "
@@ -413,7 +383,6 @@ class Agent:
         )
 
     def _iteration_limit_message(self) -> str:
-        """Return the iteration-limit response."""
 
         return (
             "MCPeanut reached its maximum number of "

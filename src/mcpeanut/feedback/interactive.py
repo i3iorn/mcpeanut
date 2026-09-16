@@ -4,6 +4,7 @@ import datetime
 import os
 from pathlib import Path
 
+from mcpeanut.output import output
 from .record import FeedbackRecord, Rating, FeedbackTag
 from .file_sink import FileFeedbackSink
 
@@ -28,20 +29,21 @@ def ask_feedback(
 
     sink = sink or _default_sink()
 
-    try:
-        print("\n[Feedback Mode] Rate this model response (or press Ctrl+C to skip):")
-        print("Tags available:")
-        for tag in FeedbackTag:
-            print(f"  {tag.value}")
+    tags = ", ".join(t.value for t in FeedbackTag)
 
-        rating_input = input("Rating (number followed by optional tags, e.g. '5 #correct'):").strip()
+    try:
+        output.status("---")
+        output.status("[Feedback] Rate the last model response:")
+        output.status(f"  Tags: {tags}")
+        output.status("  Example: 5 #correct #partial")
+        output.status("  (Press Ctrl+C or leave blank to skip)")
+        output.status("---")
+
+        rating_input = input(output.feedback_prompt()).strip()
         if not rating_input:
             return
 
         rating = Rating.from_string(rating_input)
-        # Ensure tags come from the enum if they match predefined names.
-        # If no tags provided, default to nothing (empty tags list is fine).
-        # We don't enforce enum membership — user may add custom tags.
 
         record = FeedbackRecord(
             prompt=prompt,
@@ -51,7 +53,7 @@ def ask_feedback(
             model=model,
         )
         sink.submit(record)
-        print(f"Feedback saved (rating={rating.value}, tags={rating.tags}).")
+        output.success(f"Feedback saved (rating={rating.value}, tags={rating.tags}).")
     except (EOFError, KeyboardInterrupt):
         # Non-terminal or interrupted — skip silently.
         pass

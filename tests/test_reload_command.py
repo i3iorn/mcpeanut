@@ -8,8 +8,8 @@ from mcpeanut.cli.interactive_shell.commands.input import CommandInput
 
 
 def build_input(**overrides) -> CommandInput:
-    from mcpeanut.agent.providers import create_provider
-    from mcpeanut.agent.providers.settings import ModelSettings
+    from mcpeanut.providers import create_provider
+    from mcpeanut.providers.settings import ModelSettings
 
     defaults = dict(
         prompt="/reload",

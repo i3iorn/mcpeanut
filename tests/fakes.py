@@ -4,12 +4,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from mcpeanut.agent.messages import (
+from mcpeanut.messages import (
     ConversationMessage,
     NeutralToolCall,
     assistant_message,
 )
-from mcpeanut.agent.tools import ToolDefinition
+from mcpeanut.tools import ToolDefinition
 from mcpeanut.mcp_client import MCPToolResult
 
 # ============================================================

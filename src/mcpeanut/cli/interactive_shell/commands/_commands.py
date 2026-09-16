@@ -2,7 +2,7 @@ import datetime
 
 from mcpeanut.config import load_server_configs
 from mcpeanut.feedback import FeedbackRecord, Rating
-from mcpeanut.presentation import output
+from mcpeanut.output import output
 from ._command import InteractiveCommand
 from .input import CommandInput
 from .parameter import CommandParameter

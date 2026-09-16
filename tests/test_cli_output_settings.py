@@ -5,7 +5,7 @@ import argparse
 import pytest
 
 from mcpeanut.cli.cli import _apply_output_settings
-from mcpeanut.presentation import output
+from mcpeanut.output import output
 
 
 @pytest.fixture(autouse=True)

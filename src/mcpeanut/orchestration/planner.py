@@ -2,18 +2,18 @@ from __future__ import annotations
 
 import json
 
-from ..agent.messages import (
+from mcpeanut.messages import (
     ConversationMessage,
     assistant_message,
     user_message,
 )
-from ..agent import ProviderClient
-from ..agent.runtime_context import with_runtime_context
-from ..agent.tools import ToolRegistry
+from mcpeanut.providers import ProviderClient
+from mcpeanut.runtime_context import with_runtime_context
+from mcpeanut.tools import ToolRegistry
 from ..config import OrchestrationConfig
 from .models import Plan, PlanningError
 from ..logging import get_logger
-from ..presentation import output
+from mcpeanut.output import output
 
 _PLANNER_SYSTEM_PROMPT = """
 You are a planning assistant. Break the user's request into an

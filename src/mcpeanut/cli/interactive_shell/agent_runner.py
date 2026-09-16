@@ -1,8 +1,9 @@
-from mcpeanut.agent import Agent, ToolRegistry
+from mcpeanut.agent import Agent
 from mcpeanut.config import ServerConfig
 from mcpeanut.logging import get_logger
-from mcpeanut.mcp_client.server_manager import MCPServerManager
+from mcpeanut.mcp_client import MCPServerManager
 from mcpeanut.orchestration import Orchestrator
+from mcpeanut.tools import ToolRegistry
 
 _logger = get_logger("interactive_shell.agent_runner")
 

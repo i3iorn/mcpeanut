@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from mcpeanut.agent.providers import (
+from mcpeanut.providers import (
     ModelSettings,
     ProviderNotAvailableError,
     UnknownProviderError,
@@ -60,7 +60,7 @@ def test_missing_sdk_is_reported_as_unavailable(monkeypatch):
     """
 
     for name in list(sys.modules):
-        if name.startswith("mcpeanut.agent.providers.ollama"):
+        if name.startswith("mcpeanut.providers.ollama"):
             monkeypatch.delitem(sys.modules, name)
 
     monkeypatch.setitem(sys.modules, "ollama", None)

@@ -2,11 +2,12 @@ import difflib
 import re
 import shlex
 
-from mcpeanut.agent import ToolRegistry, ProviderClient
+from mcpeanut.tools import ToolRegistry
+from mcpeanut.providers import ProviderClient
 from .commands import CommandResult, COMMAND_REGISTRY, CommandInput
 from mcpeanut.feedback import FeedbackSink
 from mcpeanut.logging import get_logger
-from mcpeanut.presentation import output
+from mcpeanut.output import output
 
 _logger = get_logger("interactive_shell.command_handler")
 

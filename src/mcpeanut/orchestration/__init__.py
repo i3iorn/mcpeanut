@@ -15,7 +15,7 @@ from .orchestrator import Orchestrator
 from .planner import Planner
 from .step_executor import StepExecutor
 from .synthesizer import Synthesizer
-from .tool_matcher import ToolMatcher
+from .tool_matcher import ToolMatcher, tool_matcher_system_prompt
 
 __all__ = [
     "OrchestrationConfig",
@@ -27,6 +27,7 @@ __all__ = [
     "StepExecutor",
     "Synthesizer",
     "ToolMatcher",
+    "tool_matcher_system_prompt",
     "CircuitBreakerTripped",
     "OrchestrationError",
     "OrchestrationResult",

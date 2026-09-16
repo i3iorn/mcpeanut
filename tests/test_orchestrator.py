@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import json
 
-from mcpeanut.agent.messages import NeutralToolCall
-from mcpeanut.agent.tools import ToolDefinition, ToolRegistry
+from mcpeanut.messages import NeutralToolCall
+from mcpeanut.tools import ToolDefinition, ToolRegistry
 from mcpeanut.config import OrchestrationConfig
 from mcpeanut.mcp_client import MCPToolResult
 from mcpeanut.orchestration import Orchestrator

@@ -34,7 +34,7 @@ def test_close_still_reports_when_verbose(capsys, monkeypatch):
     gates it on the current threshold. The message is emitted at
     level 1, so the threshold has to be at least 1."""
 
-    from mcpeanut.presentation import output
+    from mcpeanut.output import output
 
     monkeypatch.setattr(output, "_verbosity", 1)
 

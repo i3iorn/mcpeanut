@@ -3,17 +3,17 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .models import PlanStep
-from ..agent.messages import (
+from mcpeanut.messages import (
     ConversationMessage,
     NeutralToolCall,
     tool_result_message,
     user_message,
 )
-from ..agent import ProviderClient
-from ..agent.runtime_context import with_runtime_context
-from ..agent.tools import ToolDefinition
+from mcpeanut.providers import ProviderClient
+from mcpeanut.runtime_context import with_runtime_context
+from mcpeanut.tools import ToolDefinition
 from ..logging import get_logger
-from ..presentation import output
+from mcpeanut.output import output
 
 _TOOL_MATCHER_SYSTEM_PROMPT = """
 You are a tool-calling assistant. Given one step of a larger

@@ -7,9 +7,9 @@ from ..config import (
     RemoteServerConfig,
     ServerConfig,
     StdioServerConfig,
+    get_user_setting,
     load_server_configs,
 )
-from ..config import user as user_config
 from mcpeanut.logging import get_logger
 from ..orchestration import OrchestrationConfig
 
@@ -78,7 +78,7 @@ def _build_server_configs(
 
         # No server-related CLI input at all: fall back to the
         # persisted servers-file location, if the user has set one.
-        persisted_servers_file = user_config.get_user_setting(
+        persisted_servers_file = get_user_setting(
             "servers-file"
         )
 

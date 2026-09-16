@@ -4,8 +4,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from mcpeanut.agent.config import TOOL_ROLE
-from mcpeanut.agent.messages import (
+from mcpeanut.messages import (
+    TOOL_ROLE,
     ConversationMessage,
     NeutralToolCall,
     assistant_message,

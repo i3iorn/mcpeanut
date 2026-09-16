@@ -9,17 +9,15 @@ from .eval_command import run_eval_command
 from .interactive_shell import interactive_shell
 from .parser import build_parser
 from mcpeanut.agent import run_agent
-from ..agent.providers import available_providers
-from ..agent.tools import ToolRegistry, ToolExecutor
+from mcpeanut.output import MAX_VERBOSITY, output
+from mcpeanut.providers import available_providers
+from mcpeanut.tools import ToolRegistry, ToolExecutor
 from ..config import CLI_COLUMNS, MIN_COLUMNS
-from ..feedback.file_sink import FileFeedbackSink
-from mcpeanut.logging import get_logger
-from ..logging.configure import configure_app_logging
-from ..mcp_client.server_manager import MCPServerManager
+from mcpeanut.feedback import FileFeedbackSink
+from mcpeanut.logging import configure_app_logging, get_logger
+from mcpeanut.mcp_client import MCPServerManager
 from ..orchestration import Orchestrator
 from .base import _build_logging_config, _build_server_configs, _build_orchestration_config
-from mcpeanut.presentation import output
-from mcpeanut.presentation.output import MAX_VERBOSITY
 
 _logger = get_logger(__name__)
 

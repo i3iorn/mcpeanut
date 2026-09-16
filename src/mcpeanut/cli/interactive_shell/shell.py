@@ -1,15 +1,16 @@
 from urlps import URL
 
-from mcpeanut.agent.tools import ToolRegistry, ToolExecutor
+from mcpeanut.tools import ToolRegistry, ToolExecutor
 from .agent_runner import AgentRunner
 from .command_handler import CommandHandler
 from .ntfy import DEFAULT_NTFY_SERVER, NtfyIO
 from .session import InteractiveSession
 from mcpeanut.feedback import FeedbackSink
 from mcpeanut.orchestration import Orchestrator
-from mcpeanut.presentation import output
-from ...agent import create_provider, ModelSettings, Agent, AgentConfig
-from ...mcp_client.server_manager import MCPServerManager
+from mcpeanut.output import output
+from mcpeanut.providers import create_provider, ModelSettings
+from mcpeanut.agent import Agent, AgentConfig
+from mcpeanut.mcp_client import MCPServerManager
 
 
 def interactive_shell(

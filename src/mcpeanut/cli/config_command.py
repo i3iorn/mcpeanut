@@ -2,7 +2,14 @@ from __future__ import annotations
 
 import argparse
 
-from ..config import user as user_config
+from ..config import (
+    USER_OPTIONS,
+    get_user_setting,
+    load_user_settings,
+    set_user_setting,
+    unset_user_setting,
+    user_settings_path,
+)
 
 
 def build_config_parser() -> argparse.ArgumentParser:
@@ -11,7 +18,7 @@ def build_config_parser() -> argparse.ArgumentParser:
         prog="mcpeanut config",
         description=(
             "Manage mcpeanut's persistent user settings, stored at "
-            f"{user_config.user_settings_path()}. Only a predefined "
+            f"{user_settings_path()}. Only a predefined "
             "set of options can be stored here."
         ),
     )
@@ -27,7 +34,7 @@ def build_config_parser() -> argparse.ArgumentParser:
     )
     set_parser.add_argument(
         "key",
-        choices=sorted(user_config.USER_OPTIONS),
+        choices=sorted(USER_OPTIONS),
     )
     set_parser.add_argument(
         "value",
@@ -39,7 +46,7 @@ def build_config_parser() -> argparse.ArgumentParser:
     )
     get_parser.add_argument(
         "key",
-        choices=sorted(user_config.USER_OPTIONS),
+        choices=sorted(USER_OPTIONS),
     )
 
     unset_parser = subparsers.add_parser(
@@ -48,7 +55,7 @@ def build_config_parser() -> argparse.ArgumentParser:
     )
     unset_parser.add_argument(
         "key",
-        choices=sorted(user_config.USER_OPTIONS),
+        choices=sorted(USER_OPTIONS),
     )
 
     subparsers.add_parser(
@@ -68,21 +75,21 @@ def run_config_command(argv: list[str]) -> int:
     if args.action == "set":
 
         try:
-            user_config.set_user_setting(args.key, args.value)
+            set_user_setting(args.key, args.value)
         except (ValueError, RuntimeError) as exc:
             parser.error(str(exc))
             return 2
 
         print(
             f"Set '{args.key}' = '{args.value}' in "
-            f"{user_config.user_settings_path()}"
+            f"{user_settings_path()}"
         )
 
         return 0
 
     if args.action == "get":
 
-        value = user_config.get_user_setting(args.key)
+        value = get_user_setting(args.key)
 
         if value is None:
             print(f"'{args.key}' is not set.")
@@ -94,12 +101,12 @@ def run_config_command(argv: list[str]) -> int:
 
     if args.action == "unset":
 
-        removed = user_config.unset_user_setting(args.key)
+        removed = unset_user_setting(args.key)
 
         if removed:
             print(
                 f"Removed '{args.key}' from "
-                f"{user_config.user_settings_path()}"
+                f"{user_settings_path()}"
             )
         else:
             print(f"'{args.key}' was not set.")
@@ -109,18 +116,18 @@ def run_config_command(argv: list[str]) -> int:
     if args.action == "list":
 
         try:
-            settings = user_config.load_user_settings()
+            settings = load_user_settings()
         except RuntimeError as exc:
             print(str(exc))
             return 1
 
         print(
             f"Persistent settings "
-            f"({user_config.user_settings_path()}):"
+            f"({user_settings_path()}):"
         )
 
         for cli_key, option in sorted(
-            user_config.USER_OPTIONS.items()
+            USER_OPTIONS.items()
         ):
 
             value = settings.get(option.yaml_key)

@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ..agent.providers import ModelSettings, create_provider
-from ..agent.tools import ToolExecutor, ToolRegistry
+from mcpeanut.providers import ModelSettings, create_provider
+from mcpeanut.tools import ToolExecutor, ToolRegistry
 from ..config import DEFAULT_PROVIDER, OrchestrationConfig
 from ..logging import get_logger, run_context
-from ..mcp_client.server_manager import MCPServerManager
-from ..presentation import output
+from mcpeanut.mcp_client import MCPServerManager
+from mcpeanut.output import output
 
 from .context import RunContext
 from .example_writer import ToolMatcherTrainingWriter

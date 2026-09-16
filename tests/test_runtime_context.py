@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 
-from mcpeanut.agent.runtime_context import (
+from mcpeanut.runtime_context import (
     render_runtime_context,
     runtime_context,
     with_runtime_context,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mcpeanut.agent.messages import NeutralToolCall
+from mcpeanut.messages import NeutralToolCall
 from mcpeanut.orchestration.models import PlanStep
 from mcpeanut.orchestration.tool_matcher import ToolMatcher
 

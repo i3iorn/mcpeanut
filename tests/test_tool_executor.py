@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mcpeanut.agent.tools import ToolCall, ToolExecutor, ToolRegistry
+from mcpeanut.tools import ToolCall, ToolExecutor, ToolRegistry
 
 from fakes import FakeMCP, tool_def
 

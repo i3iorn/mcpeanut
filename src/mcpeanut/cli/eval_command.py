@@ -3,16 +3,15 @@ from __future__ import annotations
 import argparse
 import json
 
-from ..agent.providers import ModelSettings, available_providers, create_provider
+from mcpeanut.providers import ModelSettings, available_providers, create_provider
 from ..config import (
     DEFAULT_CONTEXT_LENGTH,
     DEFAULT_MAX_OUTPUT_TOKENS,
     DEFAULT_PROVIDER,
 )
-from ..evaluation import load_eval_cases, run_eval
-from ..evaluation.dataset import EvalDatasetError
-from ..logging import get_logger
-from ..orchestration.tool_matcher import tool_matcher_system_prompt
+from mcpeanut.evaluation import EvalDatasetError, load_eval_cases, run_eval
+from mcpeanut.logging import get_logger
+from mcpeanut.orchestration import tool_matcher_system_prompt
 
 _logger = get_logger("cli.eval_command")
 

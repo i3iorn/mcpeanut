@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ..agent.tools import ToolDefinition
+from mcpeanut.tools import ToolDefinition
 from ..logging import get_logger
 
 _logger = get_logger("evaluation.dataset")

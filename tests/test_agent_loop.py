@@ -3,9 +3,9 @@ from __future__ import annotations
 import datetime
 
 from mcpeanut.agent.agent import Agent
-from mcpeanut.agent.config import AgentConfig, ASSISTANT_ROLE, TOOL_ROLE
-from mcpeanut.agent.messages import NeutralToolCall
-from mcpeanut.agent.tools import ToolRegistry, ToolExecutor
+from mcpeanut.messages import ASSISTANT_ROLE, TOOL_ROLE, NeutralToolCall
+from mcpeanut.tools import ToolRegistry, ToolExecutor
+from mcpeanut.agent.config import AgentConfig
 
 from fakes import FakeMCP, FakeMessage, FakeProvider, text_result, tool_def
 

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from fakes import FakeMessage, FakeProvider
-from mcpeanut.agent.messages import NeutralToolCall
+from mcpeanut.messages import NeutralToolCall
 from mcpeanut.evaluation import load_eval_cases, run_eval
 from mcpeanut.evaluation.dataset import EvalDatasetError
 

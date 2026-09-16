@@ -1,17 +1,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
 
 from mcpeanut.config import DEFAULT_MAX_ITERATIONS
 from mcpeanut.logging import get_logger
-
-Role = Literal["system", "user", "assistant", "tool"]
-
-SYSTEM_ROLE: Role = "system"
-USER_ROLE: Role = "user"
-ASSISTANT_ROLE: Role = "assistant"
-TOOL_ROLE: Role = "tool"
 
 _logger = get_logger(__name__)
 

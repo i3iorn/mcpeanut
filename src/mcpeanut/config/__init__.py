@@ -52,6 +52,14 @@ from .servers import (
 )
 from .logging_config import LoggingConfig
 from .orchestration_config import OrchestrationConfig
+from .user import (
+    USER_OPTIONS,
+    get_user_setting,
+    load_user_settings,
+    set_user_setting,
+    unset_user_setting,
+    user_settings_path,
+)
 
 # Provider construction deliberately does NOT live here. Every
 # provider adapter imports this package (e.g. ProviderConfig reads
@@ -85,4 +93,10 @@ __all__ = [
     "load_server_configs",
     "LoggingConfig",
     "OrchestrationConfig",
+    "USER_OPTIONS",
+    "get_user_setting",
+    "load_user_settings",
+    "set_user_setting",
+    "unset_user_setting",
+    "user_settings_path",
 ]

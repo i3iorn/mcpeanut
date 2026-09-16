@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from mcpeanut.agent.tools import ToolRegistry
+from mcpeanut.tools import ToolRegistry
 from mcpeanut.cli.interactive_shell.shell import interactive_shell
 
 from fakes import FakeMCP
 
 
 def build_call_kwargs(**overrides):
-    from mcpeanut.agent.tools import ToolExecutor
+    from mcpeanut.tools import ToolExecutor
 
     mcp = FakeMCP()
     registry = ToolRegistry([])

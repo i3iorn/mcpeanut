@@ -4,8 +4,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ..agent.messages import user_message
-from ..agent import ProviderClient
+from mcpeanut.messages import user_message
+from mcpeanut.providers import ProviderClient
 from ..logging import get_logger
 from .dataset import EvalCase
 

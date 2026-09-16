@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from mcpeanut.presentation import output
+from mcpeanut.output import output
 
 ESC_TITLE = "\x1b]0;PWNED\x07"
 ESC_CLEAR = "\x1b[2J"

@@ -14,7 +14,7 @@ from ..config import (
 )
 from .tool_result import MCPToolResult
 from .transport import HttpTransport, MCPTransport, StdioTransport, TCPTransport
-from ..presentation import output
+from mcpeanut.output import output
 
 _logger = get_logger("mcp_client")
 

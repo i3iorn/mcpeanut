@@ -182,15 +182,20 @@ CLI flags override the config per run. `mcpeanut --help` lists them all.
 ```
 cli/          argument parsing, config assembly, entry point
   interactive_shell/   the REPL, slash commands, ntfy input
-agent/        the plain agent loop, conversation state, tool registry/executor
-  providers/  the provider seam — pick a backend with --provider
+agent/        the plain agent loop and conversation state
+tools/        provider-neutral tool call/definition/executor
+providers/    the provider seam — pick a backend with --provider
+messages.py   provider-neutral message model and roles
+runtime_context.py  injected context rendered into prompts
 orchestration/  planner, tool matcher, validation, parallel steps, synthesis
 mcp_client/   MCP JSON-RPC client and its stdio / HTTP / TCP transports
-presentation/ terminal rendering
+presentation/ terminal rendering widgets
+output.py     the shared terminal Output singleton
+spinner.py    progress spinner
 config/       mcpeanut.yaml loading, server configs, persisted user settings
 ```
 
-The provider seam is the extension point worth knowing about: `agent/providers/__init__.py`
+The provider seam is the extension point worth knowing about: `providers/__init__.py`
 maps a name to a loader, and the SDK import happens inside that loader, so adding a backend
 is one dict entry plus one adapter directory — and `import mcpeanut` never pulls in an SDK
 you aren't using.

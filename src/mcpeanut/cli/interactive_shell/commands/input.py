@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from mcpeanut.agent import ProviderClient
+from mcpeanut.providers import ProviderClient
 
 
 @dataclass

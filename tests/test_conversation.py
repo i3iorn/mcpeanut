@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from mcpeanut.agent.conversation import Conversation, ConversationLimits
-from mcpeanut.agent.messages import NeutralToolCall
+from mcpeanut.messages import NeutralToolCall
 
 
 def test_system_prompt_is_never_a_message():

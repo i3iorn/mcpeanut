@@ -4,8 +4,8 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
-from ..agent.messages import ConversationMessage, NeutralToolCall
-from ..agent.tools import ToolDefinition
+from mcpeanut.messages import ConversationMessage, NeutralToolCall
+from mcpeanut.tools import ToolDefinition
 from ..logging import get_logger
 from .models import PlanStep
 

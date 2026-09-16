@@ -248,9 +248,9 @@ class InteractiveSession:
         """
 
         requested_model = result.state.model
-        new_agent = self.runner.agent.with_new_model(requested_model)
 
         if requested_model is not None:
+            new_agent = self.runner.agent.with_new_model(requested_model)
             try:
                 self.runner.switch_agent(new_agent)
                 output.success(f"Switched to model: {requested_model}")

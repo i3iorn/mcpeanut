@@ -10,7 +10,7 @@ from mcpeanut.messages import (
     user_message,
 )
 from mcpeanut.providers.ollama.client import OllamaClient
-from mcpeanut.providers.config import ProviderConfig
+from mcpeanut.providers import ModelSettings
 from mcpeanut.providers.ollama.message import OllamaMessage
 from mcpeanut.providers.ollama.retry import is_transient_failure
 from mcpeanut.providers.ollama.tools import to_ollama_tools
@@ -172,7 +172,7 @@ def test_chat_retries_transient_failures_then_succeeds(monkeypatch):
     _stub_show(monkeypatch)
 
     client = OllamaClient(
-        ProviderConfig(
+        ModelSettings(
             model="test-model",
             context_length=4096,
             max_output_tokens=512,
@@ -205,7 +205,7 @@ def test_chat_does_not_retry_an_application_error(monkeypatch):
     _stub_show(monkeypatch)
 
     client = OllamaClient(
-        ProviderConfig(
+        ModelSettings(
             model="test-model",
             context_length=4096,
             max_output_tokens=512,
@@ -236,7 +236,7 @@ def test_retry_exhaustion_raises_the_last_error(monkeypatch):
     _stub_show(monkeypatch)
 
     client = OllamaClient(
-        ProviderConfig(
+        ModelSettings(
             model="test-model",
             context_length=4096,
             max_output_tokens=512,
@@ -272,7 +272,7 @@ def test_num_ctx_is_clamped_to_the_models_context_length(monkeypatch):
     """Configured 32768 with a model advertising 8192 → ask for 8192."""
 
     client = OllamaClient(
-        ProviderConfig(
+        ModelSettings(
             model="small-model",
             context_length=32768,
             max_output_tokens=512,
@@ -310,7 +310,7 @@ def test_num_ctx_keeps_configured_value_when_metadata_hides_it(monkeypatch):
     """Metadata failure must fall back to the configured window, not fail."""
 
     client = OllamaClient(
-        ProviderConfig(
+        ModelSettings(
             model="tiny-model",
             context_length=4096,
             max_output_tokens=512,
@@ -345,7 +345,7 @@ def test_num_ctx_keeps_configured_value_when_metadata_hides_it(monkeypatch):
 
 def test_temperature_is_sent_when_configured(monkeypatch):
     client = OllamaClient(
-        ProviderConfig(
+        ModelSettings(
             model="test-model",
             context_length=4096,
             max_output_tokens=512,
@@ -368,7 +368,7 @@ def test_temperature_is_sent_when_configured(monkeypatch):
 
 def test_temperature_is_omitted_when_not_configured(monkeypatch):
     client = OllamaClient(
-        ProviderConfig(
+        ModelSettings(
             model="test-model",
             context_length=4096,
             max_output_tokens=512,

@@ -120,6 +120,7 @@ class InteractiveSession:
                     self.last_answer,
                     context_length=self.runner.context_length,
                     max_output_tokens=self.runner.max_output_tokens,
+                    turn_history=self.runner._turn_history,
                 )
 
                 class_name, payload = result.to_log()

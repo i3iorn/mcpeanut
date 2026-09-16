@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +28,7 @@ class MCPServerManager:
     def __init__(self) -> None:
         self._tool_owners: dict[str, _ToolOwner] = {}
         self._failed_servers: set[str] = set()
+        self._tool_cache: dict[str, list[dict[str, Any]]] = {}
 
     def load_servers(self, configs: list[ServerConfig]):
         if not configs:
@@ -58,6 +60,11 @@ class MCPServerManager:
         # which no longer exist.
         self._failed_servers = set()
 
+        # Tool schemas are effectively immutable within a session,
+        # but a load/reload replaces every client, so the cache must
+        # be discarded.
+        self._tool_cache = {}
+
     # --------------------------------------------------------
     # Introspection
     # --------------------------------------------------------
@@ -73,12 +80,14 @@ class MCPServerManager:
     def start(self) -> list[tuple[str, str]]:
         """Start every configured server and perform its handshake.
 
-        A server that fails to start is logged and excluded from
-        further use, but does not abort the remaining servers: one
-        broken binary in a servers file should not take down the
-        tools of every other server. Returns a list of
-        (server_name, error) pairs for the servers that did not
-        start; it is empty when every server started cleanly.
+        Servers are started in parallel: the total wall-clock time
+        is approximately ``max(start times)`` instead of the sum,
+        which matters when several servers each take a few seconds
+        to launch. A server that fails to start is logged and
+        excluded from further use, but does not abort the remaining
+        servers. Returns a list of ``(server_name, error)`` pairs
+        for the servers that did not start; it is empty when every
+        server started cleanly.
         """
 
         _logger.info(
@@ -91,33 +100,48 @@ class MCPServerManager:
 
         failures: list[tuple[str, str]] = []
 
-        for name, client in self._clients.items():
-
+        def _start_one(name: str, client: MCPClient) -> tuple[str, str | None]:
             try:
                 client.start()
                 client.initialize()
-
+                return (name, None)
             except Exception as exc:
+                return (name, str(exc))
 
-                self._failed_servers.add(name)
-                failures.append((name, str(exc)))
+        with ThreadPoolExecutor(
+            max_workers=len(self._clients)
+        ) as pool:
+            futures = {
+                pool.submit(_start_one, name, client): name
+                for name, client in self._clients.items()
+            }
 
-                _logger.exception(
-                    "Failed to start/initialize MCP server '%s'", name
-                )
+            for future in as_completed(futures):
+                name, error = future.result()
 
-                print(
-                    f"Warning: MCP server '{name}' failed to start "
-                    f"({exc}); its tools will be unavailable.",
-                    file=sys.stderr,
-                )
+                if error is not None:
+                    self._failed_servers.add(name)
+                    failures.append((name, error))
 
-                continue
+                    _logger.exception(
+                        "Failed to start/initialize MCP server '%s'",
+                        name,
+                    )
 
-            _logger.debug(
-                "MCP server started.",
-                extra={"event": "mcp_server_started", "server_name": name},
-            )
+                    print(
+                        f"Warning: MCP server '{name}' failed to start "
+                        f"({error}); its tools will be unavailable.",
+                        file=sys.stderr,
+                    )
+
+                else:
+                    _logger.debug(
+                        "MCP server started.",
+                        extra={
+                            "event": "mcp_server_started",
+                            "server_name": name,
+                        },
+                    )
 
         if failures:
             _logger.error(
@@ -158,8 +182,13 @@ class MCPServerManager:
         If two servers expose a tool with the same name, the
         first server to claim that name (in configuration
         order) keeps the bare name; later servers' colliding
-        tools are exposed as "<server>.<tool>" instead, and a
+        tools are exposed as ``<server>.<tool>`` instead, and a
         warning is printed to stderr.
+
+        Results are cached per server: tool schemas are
+        effectively immutable within a session, so a repeated
+        call (e.g. after a model switch) avoids redundant
+        network I/O.
         """
 
         self._tool_owners = {}
@@ -171,7 +200,13 @@ class MCPServerManager:
             if server_name in self._failed_servers:
                 continue
 
-            for raw_tool in client.list_tools():
+            if server_name in self._tool_cache:
+                raw_tools = self._tool_cache[server_name]
+            else:
+                raw_tools = client.list_tools()
+                self._tool_cache[server_name] = raw_tools
+
+            for raw_tool in raw_tools:
 
                 original_name = raw_tool.get("name")
 

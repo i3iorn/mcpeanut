@@ -30,6 +30,41 @@ from .validation import validate_tool_call
 #
 
 
+def _escalate_on_repeated_error(
+    attempts: "list[StepAttempt]",
+    *,
+    logger,
+    step_id: str,
+) -> bool:
+    """Report retry-exhaustion as soon as two identical errors align.
+
+    Both the invalid-call and execution-failure paths share this
+    escalation: if the last two attempts failed with the exact same
+    error message, further retries are unlikely to help, so skip
+    straight to exhaustion. The caller breaks its retry loop when
+    this returns true.
+    """
+
+    if len(attempts) < 2:
+        return False
+
+    last_err = attempts[-1].error
+    prev_err = attempts[-2].error
+
+    if last_err and prev_err and last_err == prev_err:
+        logger.warning(
+            "Repeated identical error; accelerating failure.",
+            extra={
+                "event": "repeated_error_acceleration",
+                "step_id": step_id,
+                "error": last_err,
+            },
+        )
+        return True
+
+    return False
+
+
 class StepExecutor:
     """Runs one plan step to a StepResult, with retries."""
 
@@ -248,20 +283,13 @@ class StepExecutor:
                     )
 
                 # Escalate faster on repeated identical errors.
-                if len(attempts) >= 2:
-                    last_err = attempts[-1].error
-                    prev_err = attempts[-2].error
-                    if last_err and prev_err and last_err == prev_err:
-                        logger.warning(
-                            "Repeated identical error; accelerating failure.",
-                            extra={
-                                "event": "repeated_error_acceleration",
-                                "step_id": step.step_id,
-                                "error": last_err,
-                            },
-                        )
-                        # Skip remaining retries; proceed to exhaustion.
-                        break
+                if _escalate_on_repeated_error(
+                    attempts,
+                    logger=logger,
+                    step_id=step.step_id,
+                ):
+                    # Skip remaining retries; proceed to exhaustion.
+                    break
 
                 messages.append(
                     tool_result_message(
@@ -325,19 +353,12 @@ class StepExecutor:
                 )
 
                 # Escalate faster on repeated identical errors.
-                if len(attempts) >= 2:
-                    last_err = attempts[-1].error
-                    prev_err = attempts[-2].error
-                    if last_err and prev_err and last_err == prev_err:
-                        logger.warning(
-                            "Repeated identical error; accelerating failure.",
-                            extra={
-                                "event": "repeated_error_acceleration",
-                                "step_id": step.step_id,
-                                "error": last_err,
-                            },
-                        )
-                        break
+                if _escalate_on_repeated_error(
+                    attempts,
+                    logger=logger,
+                    step_id=step.step_id,
+                ):
+                    break
 
                 messages.append(
                     tool_result_message(

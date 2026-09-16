@@ -107,26 +107,34 @@ class StdioTransport:
                 exc_info=True,
             )
 
+        # Force close stdout so the reader thread's readline()
+        # unblocks immediately, then kill the process.
+        try:
+            if self.process.stdout:
+                self.process.stdout.close()
+        except Exception:
+            pass
+
+        try:
+            if self.process.stderr:
+                self.process.stderr.close()
+        except Exception:
+            pass
+
         # Graceful termination first, then forceful kill.
         try:
             self.process.terminate()
-            self.process.wait(timeout=1)
+            self.process.wait(timeout=0.5)
         except Exception:
             pass
 
         try:
             self.process.kill()
+            self.process.wait(timeout=0.5)
         except Exception:
             pass
 
-        if self._reader_thread is not None:
-            self._reader_thread.join(timeout=2)
-
-        try:
-            self.process.wait(timeout=2)
-        except Exception:
-            pass
-
+        process_ref = self.process
         self.process = None
 
         if self._reader_thread is not None:

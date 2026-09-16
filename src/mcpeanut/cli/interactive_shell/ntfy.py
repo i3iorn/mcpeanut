@@ -1,18 +1,26 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
 
 from mcpeanut.logging import get_logger
+from mcpeanut.stop import StopRequest
 
 _logger = get_logger("interactive_shell.ntfy")
 
 DEFAULT_NTFY_SERVER = "https://ntfy.sh"
 
 _MAX_BACKOFF_SECONDS = 30.0
+
+# A message whose text is exactly this token is a control
+# instruction, not a prompt: it cancels the currently running
+# request (the remote equivalent of pressing Escape), or is
+# acknowledged and swallowed when nothing is running.
+STOP_TOKEN = "!stop"
 
 
 class NtfyIO:
@@ -160,3 +168,76 @@ class NtfyIO:
                     "error": str(exc),
                 },
             )
+
+
+class NtfyStopWatcher:
+    """Watch an ntfy topic for the stop token and set a StopRequest.
+
+    The session's main stream is blocked inside the provider call
+    while a run is active, so a push of "!stop" wouldn't be noticed
+    until the run finished. This watcher opens its own stream to the
+    topic on a daemon thread and cancels the in-flight run as soon as
+    the token arrives — the remote equivalent of pressing Escape at
+    the terminal.
+
+    Like KeyStopWatcher, it exists only while a run is active:
+    started just before the run, stopped right after.
+    """
+
+    def __init__(
+        self,
+        source: NtfyIO,
+        stop: StopRequest,
+        *,
+        token: str = STOP_TOKEN,
+    ) -> None:
+        self._source = source
+        self._stop = stop
+        self._token = token
+        self._done = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @property
+    def watching(self) -> bool:
+        return self._thread is not None
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+
+        self._done.clear()
+
+        self._thread = threading.Thread(
+            target=self._run,
+            name="mcpeanut-ntfy-stop",
+            daemon=True,
+        )
+
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._done.set()
+
+        if self._thread is not None:
+            thread, self._thread = self._thread, None
+            thread.join(timeout=1.0)
+
+    def _run(self) -> None:
+        try:
+            for line in self._source._stream_lines():
+
+                if self._done.is_set():
+                    return
+
+                message = self._source._extract_message(line)
+
+                if message and message == self._token:
+                    self._stop.request_stop()
+                    return
+
+        except (urllib.error.URLError, TimeoutError, OSError):
+            # A dropped stream here is normal (idle timeouts,
+            # network blips), not an error: the stop simply won't
+            # be noticed this time, and the run's next checkpoint
+            # still handles it cooperatively.
+            return

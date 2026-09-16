@@ -25,6 +25,7 @@
 #   agent_loop        - single-model runner loop limits
 #   pipeline          - orchestration harness control flow (non-LLM)
 #   tools             - MCP tool-call execution behavior (non-LLM)
+#   interactive       - interactive-shell input behavior (non-LLM)
 #   display           - terminal output formatting
 #   logging           - app-wide structured file logging (always active)
 #   system_prompt     - the system prompt text
@@ -158,6 +159,19 @@ tools:
   # oversized tool output (e.g. a huge file read or search
   # result) blowing past the model's context window.
   max_result_chars: 8000
+
+# ------------------------------------------------------------
+# interactive — interactive-shell input behavior. Never affects
+# model behavior; only how the shell listens for a stop while a
+# request is running.
+# ------------------------------------------------------------
+interactive:
+  # Key that cancels the currently running request in interactive
+  # mode and in one-shot mode. Accepts a friendly key name
+  # ("escape", "ctrl-c", "ctrl-d", "ctrl-g") or a single character.
+  # The watcher is inactive the rest of the time, so this never
+  # interferes with typing a prompt.
+  stop_key: "escape"
 
 # ------------------------------------------------------------
 # display — terminal output formatting. Never affects model

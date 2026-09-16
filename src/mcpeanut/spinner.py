@@ -44,6 +44,18 @@ class Spinner:
 
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+
+    def update(self, message: str) -> None:
+        """Swap the displayed message on the next animation frame.
+
+        Safe to call from any thread — the watcher thread uses this
+        to flip the spinner to "Stopping..." the moment the user
+        asks, without waiting for the workflow to unwind.
+        """
+
+        with self._lock:
+            self.message = message
 
     def __enter__(self) -> "Spinner":
         self.start()
@@ -79,8 +91,11 @@ class Spinner:
             if self._stop.is_set():
                 break
 
+            with self._lock:
+                message = self.message
+
             sys.stderr.write(
-                f"\r{frame} {self.message}..."
+                f"\r{frame} {message}..."
             )
             sys.stderr.flush()
 

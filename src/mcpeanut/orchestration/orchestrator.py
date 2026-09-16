@@ -202,7 +202,10 @@ class Orchestrator:
         A run may contain multiple plan generations if execution
         failures trigger replanning. `stop`, when given, is checked
         before planning, at every replan-loop iteration, and before
-        synthesis; a requested stop raises StopRequested there.
+        synthesis; a requested stop there does not raise — it unwinds
+        to an OrchestrationResult with `stopped=True` carrying
+        whatever step results had already completed, so a partial
+        answer isn't discarded.
         """
         logger = get_logger("orchestration")
 
@@ -221,7 +224,24 @@ class Orchestrator:
             # Same progress affordance as the plain runner loop: one
             # spinner reflects the whole pipeline, planning through
             # synthesis, exactly the way Agent.run presents itself.
-            with output.spinner("MCPeanut is working"):
+            with output.spinner("MCPeanut is working") as spinner:
+                if stop is not None:
+                    stop.add_on_stop(
+                        lambda: spinner.update("Stopping current request")
+                    )
+
+                    # Abort whichever stage is mid-call; closing the
+                    # others' idle sessions is harmless. Only clients
+                    # that can abort (the ollama adapter) opt in.
+                    for client in (
+                        self.planner_client,
+                        self.tool_matcher_client,
+                        self.synthesizer_client,
+                    ):
+                        abort = getattr(client, "abort_request", None)
+                        if abort is not None:
+                            stop.add_on_stop(abort)
+
                 return self._run_with_context(
                     prompt=prompt,
                     session_context=session_context,
@@ -246,8 +266,13 @@ class Orchestrator:
 
         output.verbosity(1, "Planning...")
 
-        if stop is not None:
-            stop.raise_if_requested()
+        if stop is not None and stop.requested:
+            return self._stopped_result(
+                plan=None,
+                context=context,
+                replans_used=replans_used,
+                run_id=run_id,
+            )
 
         try:
             plan = self.planner.plan(
@@ -275,8 +300,13 @@ class Orchestrator:
         self._display_plan(plan)
 
         while True:
-            if stop is not None:
-                stop.raise_if_requested()
+            if stop is not None and stop.requested:
+                return self._stopped_result(
+                    plan=plan,
+                    context=context,
+                    replans_used=replans_used,
+                    run_id=run_id,
+                )
 
             plan_context = RunContext()
 
@@ -285,6 +315,7 @@ class Orchestrator:
                     plan,
                     plan_context,
                     user_request=prompt,
+                    stop=stop,
                 )
             except CircuitBreakerTripped as exc:
                 self._merge_results(
@@ -292,6 +323,14 @@ class Orchestrator:
                     source=plan_context,
                     generation=generation,
                 )
+
+                if stop is not None and stop.requested:
+                    return self._stopped_result(
+                        plan=plan,
+                        context=context,
+                        replans_used=replans_used,
+                        run_id=run_id,
+                    )
 
                 output.verbosity(
                     1,
@@ -343,8 +382,20 @@ class Orchestrator:
 
         output.verbosity(1, "Synthesizing final answer...")
 
-        if stop is not None:
-            stop.raise_if_requested()
+        if stop is not None and stop.requested:
+            self._log_run_completed(
+                logger,
+                success=False,
+                replans_used=replans_used,
+                step_count=len(context.all_results()),
+            )
+
+            return self._stopped_result(
+                plan=plan,
+                context=context,
+                replans_used=replans_used,
+                run_id=run_id,
+            )
 
         answer = self.synthesizer.synthesize(
             prompt,
@@ -433,13 +484,17 @@ class Orchestrator:
         context: RunContext,
         *,
         user_request: str = "",
+        stop: StopRequest | None = None,
     ) -> None:
         """
         Execute all steps in a plan.
 
         Independent dependency-satisfied steps are dispatched
         concurrently. Raises CircuitBreakerTripped when a step
-        exhausts its retry budget.
+        exhausts its retry budget. If a stop is requested mid-batch,
+        the batch's already-started steps complete and the method
+        returns without raising — the caller unwinds to a partial
+        result from the results already recorded.
         """
         remaining = {
             step.step_id: step
@@ -469,6 +524,7 @@ class Orchestrator:
                 ready,
                 self._execute_step(context, user_request),
                 max_workers=self.config.parallel_workers,
+                stop=stop,
             )
 
             self._record_round_results(
@@ -477,6 +533,9 @@ class Orchestrator:
                 remaining,
                 context,
             )
+
+            if stop is not None and stop.requested:
+                return
 
             failed = next(
                 (
@@ -531,15 +590,64 @@ class Orchestrator:
         Record the complete batch before inspecting failures.
 
         This ensures successful sibling results aren't lost when
-        another step in the same parallel batch fails.
+        another step in the same parallel batch fails. Steps that
+        were never dispatched (their slot came back None after a
+        mid-batch stop) are left in `remaining`.
         """
         for step, result in zip(steps, results):
+            if result is None:
+                continue
+
             context.record(result)
             del remaining[step.step_id]
 
     # ========================================================
     # Result / run helpers
     # ========================================================
+
+    def _stopped_result(
+        self,
+        *,
+        plan: Plan | None,
+        context: RunContext,
+        replans_used: int,
+        run_id: str,
+    ) -> OrchestrationResult:
+        """Build the partial result a stopped run returns instead of
+        raising, so whatever steps completed aren't discarded."""
+
+        return OrchestrationResult(
+            success=False,
+            answer=self._partial_answer_text(context),
+            plan=plan,
+            step_results=context.all_results(),
+            replans_used=replans_used,
+            run_id=run_id,
+            stopped=True,
+        )
+
+    @staticmethod
+    def _partial_answer_text(context: RunContext) -> str:
+        """A plain-text summary of the steps completed before a stop.
+
+        Deliberately not a synthesizer call: rendering completed step
+        outputs locally is instant and costs no tokens, which is the
+        point of showing a partial answer at all.
+        """
+
+        results = context.all_results()
+
+        if not results:
+            return ""
+
+        lines = ["Partially completed before the stop:"]
+
+        for result in results:
+            status = "succeeded" if result.success else "failed"
+            detail = result.text if result.success and result.text else ""
+            lines.append(f"- Step '{result.step.step_id}' {status}: {detail}".rstrip())
+
+        return "\n".join(lines)
 
     @staticmethod
     def _merge_results(

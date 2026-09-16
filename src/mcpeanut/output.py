@@ -186,7 +186,7 @@ class Output:
     def spinner(
         self,
         message: str,
-    ) -> Iterator[None]:
+    ) -> Iterator[Spinner | None]:
         """Run with a progress spinner, if one is enabled.
 
         The one place the "start a spinner iff allowed, always
@@ -198,6 +198,10 @@ class Output:
 
         Reads `self.show_spinner` at entry (the CLI's --silent
         turns it off), never the frozen config constant.
+
+        Yields the active Spinner (or None when disabled) so the
+        calling workflow can update its message — e.g. flip to
+        "Stopping current request" when a stop is requested.
         """
 
         spinner = Spinner(message) if self.show_spinner else None
@@ -206,7 +210,7 @@ class Output:
             spinner.start()
 
         try:
-            yield
+            yield spinner
         finally:
             if spinner is not None:
                 spinner.stop()

@@ -28,6 +28,7 @@ def interactive_shell(
     feedback_sink: FeedbackSink | None = None,
     ntfy_topic: str | None = None,
     ntfy_server: URL | None = None,
+    stop_key: str = "escape",
 ) -> None:
     model_provider = create_provider(
         provider,
@@ -86,6 +87,7 @@ def interactive_shell(
         show_banner=show_banner,
         prompt_source=prompt_source,
         response_sink=response_sink,
+        stop_key=stop_key,
     )
 
     session.run()

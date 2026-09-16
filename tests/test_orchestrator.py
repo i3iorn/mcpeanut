@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import json
 
-import pytest
-
 from mcpeanut.messages import NeutralToolCall
-from mcpeanut.stop import StopRequest, StopRequested
+from mcpeanut.stop import StopRequest
 from mcpeanut.tools import ToolDefinition, ToolRegistry
 from mcpeanut.config import OrchestrationConfig
 from mcpeanut.mcp_client import MCPToolResult
@@ -714,7 +712,8 @@ def test_the_step_stays_the_last_thing_the_matcher_reads():
 
 def test_pre_requested_stop_prevents_planning():
     """A stop that lands before the run starts must be honored at
-    the first checkpoint, before any stage provider is ever called."""
+    the first checkpoint, before any stage provider is ever called —
+    and must come back as a `stopped` result, not an exception."""
 
     orchestrator, _ = build_orchestrator()
 
@@ -726,16 +725,19 @@ def test_pre_requested_stop_prevents_planning():
     stop = StopRequest()
     stop.request_stop()
 
-    with pytest.raises(StopRequested):
-        orchestrator.run("do the thing", stop=stop)
+    result = orchestrator.run("do the thing", stop=stop)
 
+    assert result.stopped
+    assert result.step_results == ()
+    assert not result.answer
     assert orchestrator.planner_client.calls == []
 
 
 def test_stop_during_step_execution_prevents_synthesis():
     """Escape pressed while a step is executing should not cancel
     the step that's already running; it stops the pipeline before
-    the synthesizer is called, so the user's prompt is not lost."""
+    the synthesizer is called and returns a partial answer with the
+    steps that already completed."""
 
     orchestrator, mcp = build_orchestrator()
 
@@ -758,10 +760,14 @@ def test_stop_during_step_execution_prevents_synthesis():
         [FakeMessage(content="final answer")]
     )
 
-    with pytest.raises(StopRequested):
-        orchestrator.run("do the thing", stop=stop)
+    result = orchestrator.run("do the thing", stop=stop)
 
     # The tool call that was already in flight completed...
     assert mcp.calls == [("search", {})]
     # ...but synthesis never happened.
     assert orchestrator.synthesizer_client.calls == []
+
+    # The completed step is reported back rather than discarded.
+    assert result.stopped
+    assert "search ran" in result.answer
+    assert len(result.step_results) == 1

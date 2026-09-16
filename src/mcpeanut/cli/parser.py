@@ -5,7 +5,7 @@ import argparse
 from .interactive_shell.ntfy import DEFAULT_NTFY_SERVER
 from ..config import DEFAULT_MODEL, DEFAULT_MAX_ITERATIONS, \
     CLI_COLUMNS, DEFAULT_PROVIDER, DEFAULT_CONTEXT_LENGTH, \
-    DEFAULT_MAX_OUTPUT_TOKENS, LoggingConfig, OrchestrationConfig
+    DEFAULT_MAX_OUTPUT_TOKENS, LoggingConfig, OrchestrationConfig, STOP_KEY
 
 _DEFAULT_ORCHESTRATION = OrchestrationConfig()
 _DEFAULT_LOGGING = LoggingConfig()
@@ -442,6 +442,22 @@ def _add_output_arguments(
             "Suppress all output except the final response: no "
             "banner, no spinner, no progress/status messages. "
             "Cannot be combined with -v."
+        ),
+    )
+
+    stop_group = parser.add_argument_group(
+        "interactive",
+        "How to cancel a running request.",
+    )
+
+    stop_group.add_argument(
+        "--stop-key",
+        default=STOP_KEY,
+        help=(
+            "Key that cancels the currently running request. A "
+            "friendly key name (\'escape\', \'ctrl-c\', \'ctrl-d\', "
+            "\'ctrl-g\') or a single character. "
+            f"(default: {STOP_KEY!r})."
         ),
     )
 

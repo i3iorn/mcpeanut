@@ -3,7 +3,7 @@ from mcpeanut.config import ServerConfig
 from mcpeanut.logging import get_logger
 from mcpeanut.mcp_client import MCPServerManager
 from mcpeanut.orchestration import Orchestrator
-from mcpeanut.stop import StopRequest
+from mcpeanut.stop import StopRequest, StopRequested
 from mcpeanut.tools import ToolRegistry
 
 _logger = get_logger("interactive_shell.agent_runner")
@@ -111,11 +111,22 @@ class AgentRunner:
 
     def run(self, prompt: str, *, stop: StopRequest | None = None) -> str:
         if self.orchestrator is not None:
-            answer = self.orchestrator.run(
+            result = self.orchestrator.run(
                 prompt,
                 session_context=self._render_session_context(),
                 stop=stop,
-            ).answer
+            )
+
+            # The orchestrator unwinds a cancelled run to a partial
+            # result rather than an exception; convert it back to the
+            # exception the interactive shell already knows how to
+            # catch and report, carrying the completed steps along.
+            if result.stopped:
+                raise StopRequested(
+                    partial_answer=result.answer if result.answer else None,
+                )
+
+            answer = result.answer
             self._turn_history.append((prompt, answer))
             return answer
         return self.agent.run(prompt, stop=stop)

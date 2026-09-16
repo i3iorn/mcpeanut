@@ -120,7 +120,20 @@ class Agent:
             f"Starting runner loop (max_iterations={self.config.max_iterations})."
         )
 
-        with output.spinner("MCPeanut is working"):
+        with output.spinner("MCPeanut is working") as spinner:
+            if stop is not None:
+                # Instant feedback: flip the spinner to "Stopping..."
+                # and abort the in-flight provider call the moment a
+                # stop is requested (watcher thread), not at the next
+                # checkpoint (workflow thread).
+                stop.add_on_stop(
+                    lambda: spinner.update("Stopping current request")
+                )
+
+                abort = getattr(self.provider, "abort_request", None)
+                if abort is not None:
+                    stop.add_on_stop(abort)
+
             try:
                 result = self._run_loop(stop)
 

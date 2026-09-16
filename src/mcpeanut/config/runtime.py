@@ -25,6 +25,7 @@ _LLM_SYNTHESIZER = _loader.section(_LLM, "synthesizer")
 _AGENT_LOOP = _loader.section(_RAW, "agent_loop")
 _PIPELINE_SECTION = _loader.section(_RAW, "pipeline")
 _TOOLS_SECTION = _loader.section(_RAW, "tools")
+_INTERACTIVE_SECTION = _loader.section(_RAW, "interactive")
 _DISPLAY = _loader.section(_RAW, "display")
 _LOGGING_SECTION = _loader.section(_RAW, "logging")
 
@@ -92,5 +93,7 @@ MCP_TOOL_CALL_TIMEOUT: float = float(
 MAX_TOOL_RESULT_CHARS: int = _require(
     _TOOLS_SECTION, "max_result_chars", "tools"
 )
+
+STOP_KEY: str = _require(_INTERACTIVE_SECTION, "stop_key", "interactive")
 
 

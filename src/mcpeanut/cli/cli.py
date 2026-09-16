@@ -7,10 +7,12 @@ from urlps import parse_url
 from .config_command import run_config_command
 from .eval_command import run_eval_command
 from .interactive_shell import interactive_shell
+from .interactive_shell.stop_control import KeyStopWatcher, _resolve_stop_key
 from .parser import build_parser
 from mcpeanut.agent import run_agent
 from mcpeanut.output import MAX_VERBOSITY, output
 from mcpeanut.providers import available_providers
+from mcpeanut.stop import StopRequest, StopRequested
 from mcpeanut.tools import ToolRegistry, ToolExecutor
 from ..config import CLI_COLUMNS, MIN_COLUMNS
 from mcpeanut.feedback import FileFeedbackSink
@@ -96,6 +98,13 @@ def main() -> int:
         )
 
     _apply_output_settings(args)
+
+    # Reject an unusable --stop-key now with a clear message rather
+    # than at the first Escape press mid-run.
+    try:
+        _resolve_stop_key(args.stop_key)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     # Checked here rather than with argparse `choices`, which
     # would force the provider registry to be built while the
@@ -207,19 +216,39 @@ def main() -> int:
         # ----------------------------------------------------
 
         if args.prompt:
+            stop = StopRequest()
 
-            if orchestrator is not None:
-                answer = orchestrator.run(args.prompt).answer
-            else:
-                answer = run_agent(
-                    model=args.model,
-                    prompt=args.prompt,
-                    max_iterations=args.max_iterations,
-                    context_length=args.context_length,
-                    max_output_tokens=args.max_output_tokens,
-                    provider=args.provider,
-                    executor=executor,
-                )
+            try:
+                with KeyStopWatcher(stop, args.stop_key):
+                    if orchestrator is not None:
+                        result = orchestrator.run(args.prompt, stop=stop)
+
+                        if result.stopped:
+                            output.error("Stopped the current request.")
+
+                            if result.answer:
+                                output.response(
+                                    result.answer,
+                                    width=args.columns,
+                                )
+
+                            return 130
+
+                        answer = result.answer
+                    else:
+                        answer = run_agent(
+                            model=args.model,
+                            prompt=args.prompt,
+                            max_iterations=args.max_iterations,
+                            context_length=args.context_length,
+                            max_output_tokens=args.max_output_tokens,
+                            provider=args.provider,
+                            executor=executor,
+                            stop=stop,
+                        )
+            except StopRequested:
+                output.error("Stopped the current request.")
+                return 130
 
             output.response(
                 answer,
@@ -248,6 +277,7 @@ def main() -> int:
             ntfy_topic=args.ntfy_topic,
             ntfy_server=parse_url(args.ntfy_server),
             executor=executor,
+            stop_key=args.stop_key,
         )
 
         return 0

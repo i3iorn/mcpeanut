@@ -263,3 +263,4 @@ class OrchestrationResult(CanBeLogged):
     step_results: tuple[StepResult, ...] = ()
     replans_used: int = 0
     run_id: str = ""
+    stopped: bool = False

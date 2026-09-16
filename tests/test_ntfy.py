@@ -3,7 +3,12 @@ from __future__ import annotations
 import json
 import urllib.error
 
-from mcpeanut.cli.interactive_shell.ntfy import NtfyIO
+from mcpeanut.cli.interactive_shell.ntfy import (
+    STOP_TOKEN,
+    NtfyIO,
+    NtfyStopWatcher,
+)
+from mcpeanut.stop import StopRequest
 
 
 class FakeStreamResponse:
@@ -120,3 +125,63 @@ def test_publish_does_not_raise_on_a_network_failure(monkeypatch):
     ntfy = NtfyIO("t")
 
     ntfy.publish("the answer")
+
+
+# ======================================================================
+# NtfyStopWatcher — remote "!stop" cancels the in-flight run
+# ======================================================================
+
+
+class FakeNtfySource:
+    """A minimal NtfyIO stand-in feeding the watcher raw stream lines
+    (no real network attachment)."""
+
+    def __init__(self, lines: list[bytes]):
+        self._lines = lines
+
+    def _stream_lines(self):
+        return iter(self._lines)
+
+    @staticmethod
+    def _extract_message(line: bytes) -> str | None:
+        return NtfyIO._extract_message(line)
+
+
+def test_ntfy_stop_watcher_requests_stop_on_the_stop_token():
+    stop = StopRequest()
+
+    watcher = NtfyStopWatcher(
+        FakeNtfySource(
+            [
+                event_line(event="message", topic="t", message="a prompt"),
+                event_line(event="message", topic="t", message=STOP_TOKEN),
+                event_line(event="message", topic="t", message="after"),
+            ]
+        ),
+        stop,
+    )
+
+    watcher.start()
+    watcher._thread.join(timeout=5)
+
+    assert stop.requested
+
+
+def test_ntfy_stop_watcher_ignores_regular_messages():
+    stop = StopRequest()
+
+    watcher = NtfyStopWatcher(
+        FakeNtfySource(
+            [
+                event_line(event="message", topic="t", message="a prompt"),
+                event_line(event="message", topic="t", message="another prompt"),
+            ]
+        ),
+        stop,
+    )
+
+    watcher.start()
+
+    assert watcher._thread.join(timeout=5) is None
+
+    assert not stop.requested

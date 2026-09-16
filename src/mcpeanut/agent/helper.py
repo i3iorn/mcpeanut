@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from mcpeanut.providers import ModelSettings, create_provider
+from mcpeanut.stop import StopRequest
 from mcpeanut.tools import ToolExecutor
 
 from .agent import Agent
@@ -15,6 +16,7 @@ def run_agent(
     context_length: int,
     max_output_tokens: int,
     provider: str,
+    stop: StopRequest | None = None,
 ) -> str:
     """Run an MCPeanut runner for a single prompt."""
 
@@ -34,4 +36,4 @@ def run_agent(
         config=AgentConfig(max_iterations=max_iterations),
     )
 
-    return agent.run(prompt)
+    return agent.run(prompt, stop=stop)

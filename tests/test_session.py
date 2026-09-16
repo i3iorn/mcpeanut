@@ -3,7 +3,9 @@ from __future__ import annotations
 import logging
 
 from mcpeanut.cli.interactive_shell.commands import CommandResult, CommandState
+from mcpeanut.cli.interactive_shell.ntfy import STOP_TOKEN
 from mcpeanut.cli.interactive_shell.session import InteractiveSession
+from mcpeanut.stop import StopRequested
 
 
 class FakeMcp:
@@ -381,3 +383,99 @@ def test_response_sink_receives_command_messages():
     session.run()
 
     assert published == ["Unknown command: /bogus"]
+
+
+def test_stop_token_prompt_never_reaches_the_runner():
+    """A "!stop" push is a control instruction, not a prompt: it must
+    be swallowed before the command handler / runner ever sees it, or
+    the ntfy remote-stop watcher and the main loop would race to
+    treat it as a real request."""
+
+    agent = FakeAgentRunner()
+
+    session = InteractiveSession(
+        agent=agent,
+        commands=FakeCommandHandler(),
+        columns=80,
+        show_banner=False,
+        prompt_source=FakePromptSource([STOP_TOKEN]),
+    )
+
+    session.run()
+
+    assert session.last_answer is None
+    assert not hasattr(agent, "run_calls") or agent.run_calls == []
+
+
+def test_stop_token_is_acknowledged_on_the_response_sink():
+    """A caller with no terminal (an ntfy topic on a phone) needs the
+    ack pushed back, the same way a terminal user gets the printed
+    "Stopped the current request." line."""
+
+    published: list[str] = []
+
+    session = InteractiveSession(
+        agent=FakeAgentRunner(),
+        commands=FakeCommandHandler(),
+        columns=80,
+        show_banner=False,
+        prompt_source=FakePromptSource([STOP_TOKEN]),
+        response_sink=published.append,
+    )
+
+    session.run()
+
+    assert published == ["Stopped the current request."]
+
+
+def test_a_stopped_run_publishes_its_partial_answer(capsys):
+    """An orchestrated run reports steps completed before the stop;
+    that partial answer must be shown and pushed, not swallowed by
+    the "Stopped" message."""
+
+    agent = FakeAgentRunner()
+    agent.raise_on_run = StopRequested(
+        partial_answer="Partially completed before the stop:\n- Step '1' succeeded"
+    )
+
+    published: list[str] = []
+
+    session = InteractiveSession(
+        agent=agent,
+        commands=FakeCommandHandler(),
+        columns=80,
+        show_banner=False,
+        prompt_source=FakePromptSource(["do the thing"]),
+        response_sink=published.append,
+    )
+
+    session.run()
+
+    captured = capsys.readouterr()
+
+    assert "Stopped the current request." in captured.err
+    assert "succeeded" in captured.out
+    assert any(
+        "Partially completed before the stop" in item
+        for item in published
+    )
+
+
+def test_the_prompt_source_clears_a_line_containing_escape(monkeypatch):
+    """Pressing (or pasting) Escape while composing a prompt means
+    "clear the line and start fresh" — the whole line is discarded
+    rather than fed to the agent."""
+
+    from mcpeanut.cli.interactive_shell.session import TerminalPromptSource
+
+    prompt_order = iter(["\x1bhello", "real prompt"])
+
+    monkeypatch.setattr(
+        "builtins.input", lambda _prompt: next(prompt_order)
+    )
+    monkeypatch.setattr("builtins.print", lambda *a, **k: None)
+
+    source = TerminalPromptSource()
+
+    assert source.next_prompt() == ""
+    assert source.next_prompt() == "real prompt"

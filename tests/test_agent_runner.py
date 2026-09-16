@@ -33,6 +33,7 @@ class FakeOrchestrator:
 @dataclass
 class _FakeOrchestrationResult:
     answer: str
+    stopped: bool = False
 
 
 def build_runner(*, orchestrator=None) -> AgentRunner:

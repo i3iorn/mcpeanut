@@ -294,6 +294,60 @@ class OllamaClient:
 
         return normalized
 
+    def abort_request(self) -> None:
+        """Abort any in-flight chat request and reset for the next one.
+
+        The ollama SDK wraps a single httpx session that is reused for
+        every call; closing it tears down any request currently
+        blocked on the network, which is how a cooperative stop
+        becomes a *fast* stop when a model call is slow. The session
+        is then rebuilt so the next request works normally.
+
+        Called from the key-watcher thread while chat() is on the
+        main thread — safe because exactly this method owns the
+        session, and the running call fails with a descriptive
+        transport error that retry() sees as transient and gives up
+        on quickly after a stop.
+        """
+
+        httpx_client = getattr(self._client, "_client", None)
+
+        if httpx_client is None:
+            return
+
+        try:
+            is_closed = getattr(httpx_client, "is_closed", False)
+
+            if is_closed is True:
+                return
+
+            close = getattr(httpx_client, "close", None)
+
+            if close is not None:
+                close()
+
+        except Exception as exc:
+            _logger.warning(
+                "Failed to abort the in-flight Ollama request; "
+                "the stop will still land at the next checkpoint.",
+                extra={
+                    "event": "ollama_abort_failed",
+                    "error": str(exc),
+                },
+            )
+            return
+
+        # Rebuild the session so the next request works normally; the
+        # closed httpx client is not reusable.
+        self._client = ollama.Client(
+            timeout=self.config.request_timeout,
+        )
+
+        _logger.debug(
+            "Aborted the in-flight Ollama request; session rebuilt.",
+            extra={"event": "ollama_abort_complete"},
+        )
+
     # --------------------------------------------------------
     # Message conversion
     # --------------------------------------------------------

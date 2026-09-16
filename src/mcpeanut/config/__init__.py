@@ -40,6 +40,7 @@ from .runtime import (
     MCP_TOOL_CALL_TIMEOUT,
     MIN_COLUMNS,
     SHOW_SPINNER,
+    STOP_KEY,
     SYSTEM_PROMPT,
     VERBOSITY,
 )
@@ -86,6 +87,7 @@ __all__ = [
     "SYSTEM_PROMPT",
     "MCP_TOOL_CALL_TIMEOUT",
     "MAX_TOOL_RESULT_CHARS",
+    "STOP_KEY",
     "StdioServerConfig",
     "RemoteServerConfig",
     "TcpServerConfig",

@@ -3,6 +3,7 @@ from collections.abc import Callable
 from .command_handler import CommandHandler
 from .agent_runner import AgentRunner
 from .commands import COMMAND_REGISTRY, CommandResult
+from .ntfy import NtfyIO, NtfyStopWatcher, STOP_TOKEN
 from .stop_control import KeyStopWatcher
 from mcpeanut.output import output
 from mcpeanut.stop import StopRequest, StopRequested
@@ -22,16 +23,27 @@ class TerminalPromptSource:
         session: it returns "" (an empty prompt InteractiveSession
         already knows to skip) so one interrupted line doesn't take
         down the whole shell.
+
+        An Escape anywhere in a typed line means "clear the prompt
+        and start fresh": the composing text is discarded and the
+        session re-prompts. At an empty prompt a bare Escape is
+        therefore a harmless no-op, which is exactly the point — the
+        key is never interpreted as content.
         """
 
         try:
-            return input(output.PROMPT)
+            line = input(output.PROMPT)
         except EOFError:
             print()
             return None
         except KeyboardInterrupt:
             print()
             return ""
+
+        if "\x1b" in line:
+            return ""
+
+        return line
 
 
 class InteractiveSession:
@@ -43,11 +55,13 @@ class InteractiveSession:
         show_banner: bool,
         prompt_source: object | None = None,
         response_sink: Callable[[str], None] | None = None,
+        stop_key: str = "escape",
     ):
         self.runner = agent
         self.commands = commands
         self.columns = columns
         self.show_banner = show_banner
+        self.stop_key = stop_key
         self.last_answer: str | None = None
 
         # `prompt_source` only needs a next_prompt() -> str | None
@@ -81,6 +95,15 @@ class InteractiveSession:
             prompt = prompt.strip()
 
             if not prompt:
+                continue
+
+            if prompt == STOP_TOKEN:
+                # A remote stop instruction (e.g. an ntfy push): if a
+                # run is active, its NtfyStopWatcher has already
+                # cancelled it. This swallows the leftover token so it
+                # is never fed to the agent, and acknowledges it.
+                output.status("Stopped the current request.")
+                self._publish("Stopped the current request.")
                 continue
 
             try:
@@ -137,18 +160,34 @@ class InteractiveSession:
 
             try:
                 # A fresh stop flag per turn, watched only for the
-                # duration of the run: pressing Escape asks the
+                # duration of the run: pressing the stop key asks the
                 # workflow to unwind at its next checkpoint, then we
-                # fall back through to the prompt.
+                # fall back through to the prompt. When the prompt
+                # source is an ntfy stream (no local keyboard), a
+                # separate watcher on its own connection cancels the
+                # run when a "!stop" push arrives.
                 stop = StopRequest()
 
-                with KeyStopWatcher(stop):
-                    self.last_answer = self.runner.run(prompt, stop=stop)
+                remote_watcher = (
+                    NtfyStopWatcher(self.prompt_source, stop)
+                    if isinstance(self.prompt_source, NtfyIO)
+                    else None
+                )
+
+                with KeyStopWatcher(stop, self.stop_key):
+                    if remote_watcher is not None:
+                        remote_watcher.start()
+
+                    try:
+                        self.last_answer = self.runner.run(prompt, stop=stop)
+                    finally:
+                        if remote_watcher is not None:
+                            remote_watcher.stop()
 
                 output.response(str(self.last_answer), width=self.columns)
                 self._publish(str(self.last_answer))
 
-            except StopRequested:
+            except StopRequested as exc:
 
                 _logger.info(
                     "Interactive run cancelled by the user.",
@@ -160,6 +199,12 @@ class InteractiveSession:
 
                 output.error("Stopped the current request.")
                 self._publish("Stopped the current request.")
+
+                # An orchestrated run reports the steps it had already
+                # completed; show them so that partial work isn't lost.
+                if exc.partial_answer:
+                    output.response(exc.partial_answer, width=self.columns)
+                    self._publish(exc.partial_answer)
 
             except KeyboardInterrupt:
                 output.error("Operation interrupted.")

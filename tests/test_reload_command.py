@@ -40,15 +40,13 @@ def test_reload_with_no_servers_file_configured_does_not_crash(monkeypatch):
 
     assert result.error is None
     assert "no servers file" in result.message[0].lower()
-    assert "reload_servers" not in result.state
+    assert result.state.server_configs is None
 
 
-def test_reload_puts_loaded_configs_under_the_key_session_reads(monkeypatch, tmp_path):
-    """Regression lock: reload_fn originally returned
-    state={"server_configs": ...}, but InteractiveSession._apply_state
-    reads state["reload_servers"] — a key mismatch that made /reload
-    a silent no-op end to end, even though the command itself
-    "succeeded"."""
+def test_reload_puts_loaded_configs_in_state_for_the_session(monkeypatch, tmp_path):
+    """reload_fn hands the loaded configs to InteractiveSession via
+    the typed `state.server_configs` field; the dict side-channel
+    whose wrong-key mismatch made /reload a silent no-op is gone."""
 
     servers_file = tmp_path / "servers.json"
     servers_file.write_text(
@@ -60,8 +58,8 @@ def test_reload_puts_loaded_configs_under_the_key_session_reads(monkeypatch, tmp
     result = reload_fn(build_input())
 
     assert result.error is None
-    assert "reload_servers" in result.state
-    assert [c.name for c in result.state["reload_servers"]] == ["local"]
+    assert result.state.server_configs is not None
+    assert [c.name for c in result.state.server_configs] == ["local"]
     assert "Reloaded 1 server(s)" in result.message[0]
 
 
@@ -74,4 +72,4 @@ def test_reload_with_a_bad_servers_file_reports_an_error_not_a_crash(monkeypatch
     result = reload_fn(build_input())
 
     assert result.error is not None
-    assert "reload_servers" not in result.state
+    assert result.state.server_configs is None

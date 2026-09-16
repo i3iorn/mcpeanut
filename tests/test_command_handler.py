@@ -67,7 +67,7 @@ def test_model_with_no_argument_does_not_request_a_switch():
     result = handle(build_handler(), "/model")
 
     assert result.handled
-    assert "model" not in result.state
+    assert result.state.model is None
 
 
 def test_model_with_an_argument_requests_a_switch_via_state():
@@ -77,7 +77,7 @@ def test_model_with_an_argument_requests_a_switch_via_state():
     result = handle(build_handler(), "/model model-b")
 
     assert result.handled
-    assert result.state.get("model") == "model-b"
+    assert result.state.model == "model-b"
 
 
 def test_invalid_shell_syntax_is_reported_as_an_error():

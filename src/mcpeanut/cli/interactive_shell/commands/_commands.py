@@ -7,7 +7,7 @@ from ._command import InteractiveCommand
 from .input import CommandInput
 from .parameter import CommandParameter
 from .registry import COMMAND_REGISTRY
-from .result import CommandResult
+from .result import CommandResult, CommandState
 
 
 # ----------------------------------------------------------------------
@@ -220,7 +220,7 @@ def model_fn(command_input: CommandInput) -> CommandResult:
         # switch has actually been attempted.
         return CommandResult(
             handled=True,
-            state={"model": requested_model},
+            state=CommandState(model=requested_model),
         )
 
     print(
@@ -328,7 +328,7 @@ def reload_fn(command_input: CommandInput) -> CommandResult:
         # or the loader, so — like /model's switch — this hands the
         # loaded configs to the session via `state` and lets it apply
         # them to the live MCPServerManager on this command's behalf.
-        state={"reload_servers": server_configs},
+        state=CommandState(server_configs=server_configs),
     )
 
 reload_command = InteractiveCommand(

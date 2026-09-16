@@ -1,4 +1,4 @@
-from .result import CommandResult
+from .result import CommandResult, CommandState
 from .registry import COMMAND_REGISTRY
 from .parameter import CommandParameter
 from ._command import InteractiveCommand
@@ -25,6 +25,7 @@ __all__ = [
     "CommandInput",
     "CommandParameter",
     "CommandResult",
+    "CommandState",
     "COMMAND_REGISTRY",
     "InteractiveCommand",
     "clear_command",

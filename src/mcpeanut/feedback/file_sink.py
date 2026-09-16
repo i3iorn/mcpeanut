@@ -13,14 +13,21 @@ class FileFeedbackSink(FeedbackSink):
         self.path = path
 
     def submit(self, record: FeedbackRecord) -> None:
-        # Ensure parent directory exists so a missing folder
-        # doesn't leak an unhelpful FileNotFoundError to the user.
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        import os
+
+        # Restrict file permissions to owner only.
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
 
         # record.__dict__ is not JSON-safe on its own: `rating` is
         # a nested dataclass and `timestamp` is a datetime.
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record.to_dict(), ensure_ascii=False) + "\n")
+
+        # Restrict file permissions after creation/update.
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
 
         _logger.info(
             "Feedback recorded.",

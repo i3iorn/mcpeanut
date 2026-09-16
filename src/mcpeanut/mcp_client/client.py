@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable
 from importlib import metadata
 from typing import Any
 
@@ -35,6 +36,50 @@ def _client_version() -> str:
         return "0+unknown"
 
 
+# ============================================================
+# Config-type to transport factory
+# ============================================================
+#
+# One builder per ServerConfig subtype. Adding a transport means
+# adding one entry here (and a ServerConfig subtype to select
+# it); nothing in MCPClient branches on which one arrived.
+#
+
+def _build_stdio_transport(config: StdioServerConfig) -> StdioTransport:
+    return StdioTransport(
+        command=config.command,
+        args=config.args,
+        cwd=config.cwd,
+        timeout=config.timeout,
+    )
+
+
+def _build_http_transport(config: RemoteServerConfig) -> HttpTransport:
+    return HttpTransport(
+        url=config.url,
+        headers=config.headers,
+        timeout=config.timeout,
+    )
+
+
+def _build_tcp_transport(config: TcpServerConfig) -> TCPTransport:
+    return TCPTransport(
+        host=config.host,
+        port=config.port,
+        timeout=config.timeout,
+    )
+
+
+_TRANSPORT_BUILDERS: dict[
+    type[ServerConfig],
+    Callable[[Any], MCPTransport],
+] = {
+    StdioServerConfig: _build_stdio_transport,
+    RemoteServerConfig: _build_http_transport,
+    TcpServerConfig: _build_tcp_transport,
+}
+
+
 class MCPClient:
 
     def __init__(
@@ -58,38 +103,15 @@ class MCPClient:
     def from_config(cls, config: ServerConfig) -> MCPClient:
         """Build a client for a Stdio, Remote, or Tcp server config."""
 
-        if isinstance(config, StdioServerConfig):
+        builder = _TRANSPORT_BUILDERS.get(type(config))
 
-            transport: MCPTransport = StdioTransport(
-                command=config.command,
-                args=config.args,
-                cwd=config.cwd,
-                timeout=config.timeout,
-            )
-
-        elif isinstance(config, RemoteServerConfig):
-
-            transport = HttpTransport(
-                url=config.url,
-                headers=config.headers,
-                timeout=config.timeout,
-            )
-
-        elif isinstance(config, TcpServerConfig):
-
-            transport = TCPTransport(
-                host=config.host,
-                port=config.port,
-                timeout=config.timeout,
-            )
-
-        else:
+        if builder is None:
             raise TypeError(
                 f"Unsupported server config type: {type(config)!r}"
             )
 
         return cls(
-            transport,
+            builder(config),
             name=config.name,
         )
 

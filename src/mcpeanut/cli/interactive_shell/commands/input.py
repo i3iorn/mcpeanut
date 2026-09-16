@@ -23,6 +23,9 @@ class CommandInput:
     # Named parameters.
     parameters: dict[str, str] = field(default_factory=dict)
 
+    # Conversation history (prompt -> answer turns), for /history.
+    turn_history: list[tuple[str, str]] | None = None
+
     def get(
         self,
         name: str,

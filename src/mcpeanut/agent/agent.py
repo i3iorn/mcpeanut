@@ -66,7 +66,7 @@ class Agent:
 
     def get_registered_tools(self) -> tuple:
         """Return the registered tool definitions."""
-        return tuple(v for k, v in self.executor.registry.tools.items())
+        return self.executor.registry.definitions
 
     def get_tool_registry(self):
         """Return the tool registry instance."""

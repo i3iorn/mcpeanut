@@ -24,6 +24,9 @@ class _Components:
 
 
 class HookEngine:
+    # Multi-threaded hook engine: uses threading.local() for
+    # per-thread recursion guards and listener stacks. Concurrent
+    # fires must not share depth/state — see _ensure_local().
     def __init__(self, hooks, listeners):
         self._hooks = hooks
         self._listeners = listeners
@@ -149,6 +152,8 @@ class HookEngine:
             if not c.policy.allow(listener, ctx, now):
                 continue
 
+            # TTL mutation applies to the registered spec; concurrent
+            # sync execution is serialized by the engine's design.
             if listener.ttl is not None:
                 listener.ttl -= 1
 

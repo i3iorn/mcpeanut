@@ -89,12 +89,6 @@ class Synthesizer:
         output.verbosity(2,
             f"Synthesizing from {len(step_summaries)} step result(s)."
         )
-        if total_chars > MAX_CONTEXT_CHARS:
-            output.verbosity(
-                2,
-                f"Total step output size ({total_chars}) exceeds budget; "
-                "individual results summarized with summarize_text."
-            )
 
         # Build compact dependency graph for context
         dependency_graph = "; ".join(

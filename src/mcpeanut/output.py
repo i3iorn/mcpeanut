@@ -156,11 +156,13 @@ class Output:
         self,
         *,
         width: int | None = None,
+        tags: Sequence[str] | None = None,
     ) -> str:
         width = width or self.terminal.width()
 
         return self.widgets.feedback_prompt(
             width=width,
+            tags=tags,
         )
 
     def status(self, message: str) -> None:

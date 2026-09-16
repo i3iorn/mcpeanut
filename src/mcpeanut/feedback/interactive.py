@@ -33,13 +33,15 @@ def ask_feedback(
 
     try:
         output.status("---")
-        output.status("[Feedback] Rate the last model response:")
-        output.status(f"  Tags: {tags}")
-        output.status("  Example: 5 #correct #partial")
-        output.status("  (Press Ctrl+C or leave blank to skip)")
+        output.status("[Feedback] Rate this response:")
+        output.status(f"Response: {answer[:200]}")
+        if len(answer) > 200:
+            output.status("(truncated)")
+        output.status(f"Tags: {tags}")
+        output.status("Example: 5 #correct #partial")
+        output.status("(Press Ctrl+C or leave blank to skip)")
         output.status("---")
-
-        rating_input = input(output.feedback_prompt()).strip()
+        rating_input = input(output.feedback_prompt(tags=[t.value for t in FeedbackTag])).strip()
         if not rating_input:
             return
 

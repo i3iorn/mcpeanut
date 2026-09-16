@@ -195,14 +195,17 @@ class PeanutWidgets:
             )
         )
 
-    def feedback_prompt(self, *, width: int) -> str:
+    def feedback_prompt(self, *, width: int, tags: Sequence[str] | None = None) -> str:
+        inner = width - 4
+        lines = ["Rate: <rating> [#tag ...]  (Ctrl+C = skip)"]
+        if tags:
+            lines.append(f"Tags: {', '.join(tags)}")
+        lines.append("Example: 5 #correct")
         return "\n".join(
             self.box.render(
-                [
-                    "<number> <comma separated tags> <context>",
-                ],
+                lines,
                 width=width,
-                title="Feedback Prompt",
+                title="Feedback",
             )
         )
 

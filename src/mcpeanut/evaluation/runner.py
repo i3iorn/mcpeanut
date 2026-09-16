@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -127,6 +129,7 @@ def run_eval(
     cases: Sequence[EvalCase],
     *,
     system_prompt: str,
+    parallel: int = 1,
 ) -> EvalReport:
     """Replay every case against `provider` and score the results.
 
@@ -148,23 +151,47 @@ def run_eval(
         },
     )
 
-    outcomes: list[CaseOutcome] = []
+    if parallel <= 1:
+        outcomes: list[CaseOutcome] = []
 
-    for case in cases:
+        for case in cases:
+            outcome = _run_case(provider, case, system_prompt=system_prompt)
+            outcomes.append(outcome)
+            _logger.debug(
+                "Scored one eval case.",
+                extra={
+                    "event": "evaluation_case_scored",
+                    "case": case.label,
+                    "tool_correct": outcome.tool_correct,
+                    "exact_match": outcome.exact_match,
+                    "error": outcome.error,
+                },
+            )
+    else:
+        results: list[tuple[EvalCase, CaseOutcome]] = []
 
-        outcome = _run_case(provider, case, system_prompt=system_prompt)
-        outcomes.append(outcome)
+        with ThreadPoolExecutor(
+            max_workers=min(parallel, len(cases) or 1)
+        ) as pool:
+            future_to_case = {
+                pool.submit(
+                    _run_case,
+                    provider,
+                    case,
+                    system_prompt=system_prompt,
+                ): case
+                for case in cases
+            }
 
-        _logger.debug(
-            "Scored one eval case.",
-            extra={
-                "event": "evaluation_case_scored",
-                "case": case.label,
-                "tool_correct": outcome.tool_correct,
-                "exact_match": outcome.exact_match,
-                "error": outcome.error,
-            },
-        )
+            for future in as_completed(future_to_case):
+                case = future_to_case[future]
+                outcome = future.result()
+                results.append((case, outcome))
+
+        # Preserve input order for the report
+        case_order = {case: i for i, case in enumerate(cases)}
+        results.sort(key=lambda item: case_order[item[0]])
+        outcomes = [outcome for _, outcome in results]
 
     report = EvalReport(model=provider.model, outcomes=tuple(outcomes))
 

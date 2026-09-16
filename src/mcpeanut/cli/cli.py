@@ -70,6 +70,11 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    os.environ.setdefault(
+        "MCPEANUT_FEEDBACK_MODE",
+        "enabled" if args.feedback_mode else "disabled"
+    )
+
     if args.max_iterations <= 0:
         parser.error(
             "--max-iterations must be greater than 0."

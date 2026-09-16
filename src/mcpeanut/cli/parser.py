@@ -221,7 +221,6 @@ def _add_orchestration_arguments(
 
     group.add_argument(
         "--feedback-mode",
-        type=int,
         action="store_true",
         help=(
             "Enables feedback mode that requests user feedback "

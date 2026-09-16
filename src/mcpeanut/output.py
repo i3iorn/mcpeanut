@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from warnings import warn
 
 from mcpeanut.config import SHOW_SPINNER, VERBOSITY
@@ -11,6 +12,7 @@ from mcpeanut.presentation.terminal import Terminal
 from mcpeanut.presentation.text import TerminalText
 from mcpeanut.presentation.types import Command, Tool
 from mcpeanut.presentation.widgets import PeanutWidgets
+from mcpeanut.spinner import Spinner
 
 
 MIN_VERBOSITY = 0
@@ -179,6 +181,35 @@ class Output:
 
         if lvl <= self._verbosity:
             print(str("v"*lvl).rjust(6) + " " + msg)
+
+    @contextlib.contextmanager
+    def spinner(
+        self,
+        message: str,
+    ) -> Iterator[None]:
+        """Run with a progress spinner, if one is enabled.
+
+        The one place the "start a spinner iff allowed, always
+        stop it" pattern lives. Both model loops — the plain
+        runner and the orchestration pipeline — run underneath
+        this, so the two execution paths present the same
+        progress affordance instead of one spinning and the
+        other sitting quietly.
+
+        Reads `self.show_spinner` at entry (the CLI's --silent
+        turns it off), never the frozen config constant.
+        """
+
+        spinner = Spinner(message) if self.show_spinner else None
+
+        if spinner is not None:
+            spinner.start()
+
+        try:
+            yield
+        finally:
+            if spinner is not None:
+                spinner.stop()
 
 
 # ============================================================

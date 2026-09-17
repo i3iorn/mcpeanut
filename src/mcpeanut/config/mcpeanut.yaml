@@ -226,6 +226,13 @@ logging:
   backup_count: 3
 
 # ------------------------------------------------------------
+# pipeline — agent pipeline configuration
+# ------------------------------------------------------------
+pipeline:
+  agents_dir: "config/agents"
+  sub_loop_condition: "gate_agent.satisfied"
+
+# ------------------------------------------------------------
 # system_prompt — the system prompt text for the plain
 # single-model runner loop.
 # ------------------------------------------------------------

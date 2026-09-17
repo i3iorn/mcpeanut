@@ -3,6 +3,7 @@ from mcpeanut.config import ServerConfig
 from mcpeanut.logging import get_logger
 from mcpeanut.mcp_client import MCPServerManager
 from mcpeanut.orchestration import Orchestrator
+from mcpeanut.pipeline import Pipeline, load_agents, PipelineState
 from mcpeanut.stop import StopRequest, StopRequested
 from mcpeanut.tools import ToolRegistry
 
@@ -24,6 +25,13 @@ class AgentRunner:
         self.context_length = context_length
         self.max_output_tokens = max_output_tokens
         self.orchestrator = orchestrator
+        self.pipeline = Pipeline()
+        try:
+            agent_configs = load_agents()
+            for cfg_agent in agent_configs:
+                self.pipeline.add(cfg_agent)
+        except Exception:
+            pass
         self.agent = agent
 
         # The orchestrator has no persistent Conversation the way
@@ -110,6 +118,12 @@ class AgentRunner:
         )
 
     def run(self, prompt: str, *, stop: StopRequest | None = None) -> str:
+        if self.pipeline.agents:
+            state = PipelineState(prompt=prompt)
+            result_state = self.pipeline.run(state)
+            answer = result_state.output or ""
+            self._turn_history.append((prompt, answer))
+            return answer
         if self.orchestrator is not None:
             result = self.orchestrator.run(
                 prompt,

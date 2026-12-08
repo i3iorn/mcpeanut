@@ -1,0 +1,4 @@
+name: agent_loop
+agent: loop
+max_iterations: 10
+max_messages: 100

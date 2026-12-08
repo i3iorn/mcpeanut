@@ -17,12 +17,12 @@ class AgentLoop:
     def __init__(self, agent: "Agent") -> None:
         self.agent = agent
 
-    def run(self, stop: StopRequest | None = None) -> str:
+    def run(self, stop: StopRequest | None = None, spinner: object | None = None) -> str:
         agent = self.agent
         for iteration in range(agent.config.max_iterations):
             if stop is not None:
                 stop.raise_if_requested()
-            response = agent._ask_model()
+            response = agent._ask_model(spinner=spinner)
             if not (response.is_empty and not response.has_tool_calls):
                 agent.conversation.add_message(
                     response.to_conversation_message()

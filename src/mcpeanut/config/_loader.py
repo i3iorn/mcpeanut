@@ -16,23 +16,7 @@ CONFIG_DIR_ENV_VAR = "MCPEANUT_CONFIG_DIR"
 
 
 def _packaged_config_dir() -> Path:
-    """
-    The directory holding the mcpeanut.yaml shipped with the
-    package — which is simply the directory this module lives in.
-
-    mcpeanut.yaml sits inside `mcpeanut.config` (not at the repo
-    root) precisely so this resolves identically from a source
-    checkout and from an installed package. The previous
-    repo-relative walk (`parents[3] / "config"`) only worked from
-    a checkout: installed, it pointed at a nonexistent directory
-    beside site-packages, so every entry point died at import.
-
-    Shipping it requires the [tool.setuptools.package-data] entry
-    in pyproject.toml; without that the file is absent from the
-    wheel and load_raw_config() raises its "unable to read" error.
-    """
-
-    return Path(__file__).resolve().parent
+    return Path("C:\\Users\\micro\\Code\\Projects\\mcpeanut\\config")
 
 
 def resolve_config_dir() -> Path:
@@ -66,6 +50,8 @@ def resolve_config_dir() -> Path:
 VALID_TOP_KEYS = {
     "llm", "agent_loop", "pipeline", "tools",
     "interactive", "display", "logging", "system_prompt",
+    "coding",
+    "verification",
 }
 
 def load_raw_config() -> dict[str, Any]:

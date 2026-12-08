@@ -128,7 +128,7 @@ class Agent:
 
             try:
                 loop = self._loop_class(self) if self._loop_class else AgentLoop(self)
-                result = loop.run(stop=stop)
+                result = loop.run(stop=stop, spinner=spinner)
 
                 is_limit = result == self._iteration_limit_message()
 
@@ -344,7 +344,7 @@ class Agent:
             f"{[tc.name for tc in response.tool_calls]}"
         )
 
-    def _ask_model(self) -> ProviderMessage:
+    def _ask_model(self, spinner: object | None = None) -> ProviderMessage:
         self._log_model_request()
         response = self.provider.chat(
             messages=self.conversation.messages,
@@ -362,6 +362,7 @@ class Agent:
             prompt=last_user_prompt or "",
             answer=response.content,
             model=self.get_model_name(),
+            spinner=spinner,
         )
         return response
 

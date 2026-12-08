@@ -141,6 +141,9 @@ pipeline:
   # and executed concurrently.
   parallel_workers: 4
 
+  agents_dir: "config/agents"
+  sub_loop_condition: "gate_agent.satisfied"
+
 # ------------------------------------------------------------
 # tools — MCP tool-call execution behavior, shared by the plain
 # runner loop and the orchestration pipeline: anything that goes
@@ -226,13 +229,6 @@ logging:
   backup_count: 3
 
 # ------------------------------------------------------------
-# pipeline — agent pipeline configuration
-# ------------------------------------------------------------
-pipeline:
-  agents_dir: "config/agents"
-  sub_loop_condition: "gate_agent.satisfied"
-
-# ------------------------------------------------------------
 # system_prompt — the system prompt text for the plain
 # single-model runner loop.
 # ------------------------------------------------------------
@@ -254,3 +250,62 @@ system_prompt: |
   7. For filesystem operations, be precise about paths.
   8. Do not invent file contents.
   9. Do not invent tool names or tool results.
+
+# ------------------------------------------------------------
+# coding — coding engine and task state configuration
+# ------------------------------------------------------------
+coding:
+  # Path to the SQLite database for persistent task state
+  db_path: "mcpeanut_coding.db"
+
+  # Maximum number of steps allowed in a task plan
+  max_plan_steps: 10
+
+  # Maximum number of patch applications allowed per task
+  max_patches: 20
+
+  # Maximum time (seconds) for a task to run before being considered failed
+  max_task_timeout: 3600
+
+  # Minimum time (seconds) a task must wait before re-running a step
+  # after a failure, to avoid immediate retries.
+  min_step_delay: 5
+
+  # Maximum number of concurrent investigation searches
+  max_concurrent_investigations: 2
+
+  # Maximum context size (tokens) for task-specific context
+  max_context_tokens: 8192
+
+  # Maximum time (seconds) to spend on a single investigation query
+  max_investigation_timeout: 10
+
+  # Maximum number of findings to store per task
+  max_findings: 50
+
+  # Maximum number of patches to store per task
+  max_patch_records: 100
+
+  # Minimum time (seconds) between re-running the same investigation
+  min_investigation_retry: 30
+
+  # Minimum time (seconds) between re-running the same step
+  min_step_retry: 5
+
+  # Maximum number of steps to execute in parallel
+  max_parallel_steps: 2
+
+  # Default patch format for generated patches
+  default_patch_format: "diff"
+
+  # Enable/disable persistent task state logging
+  log_persistence: true
+
+  # Enable/disable context persistence for task steps
+  persist_context: true
+
+  # Enable/disable patch persistence
+  persist_patches: true
+
+  # Enable/disable finding persistence
+  persist_findings: true

@@ -22,6 +22,7 @@ def ask_feedback(
     answer: str,
     model: str,
     sink: FileFeedbackSink | None = None,
+    spinner: object | None = None,
 ) -> None:
     """Pause and collect interactive feedback after a model call."""
     if not _is_feedback_enabled():
@@ -32,15 +33,15 @@ def ask_feedback(
     tags = ", ".join(t.value for t in FeedbackTag)
 
     try:
-        output.status("---")
-        output.status("[Feedback] Rate this response:")
-        output.status(f"Response: {answer[:200]}")
-        if len(answer) > 200:
-            output.status("(truncated)")
-        output.status(f"Tags: {tags}")
-        output.status("Example: 5 #correct #partial")
-        output.status("(Press Ctrl+C or leave blank to skip)")
-        output.status("---")
+        if spinner is not None:
+            try:
+                spinner.stop()
+            except Exception:
+                pass
+        # Show the full model response being rated.
+        output.status("Response:")
+        for line in answer.splitlines():
+            output.status(f"  {line}")
         rating_input = input(output.feedback_prompt(tags=[t.value for t in FeedbackTag])).strip()
         if not rating_input:
             return
@@ -56,6 +57,11 @@ def ask_feedback(
         )
         sink.submit(record)
         output.success(f"Feedback saved (rating={rating.value}, tags={rating.tags}).")
+        if spinner is not None:
+            try:
+                spinner.start()
+            except Exception:
+                pass
     except (EOFError, KeyboardInterrupt):
         # Non-terminal or interrupted — skip silently.
         pass

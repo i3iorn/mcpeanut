@@ -1,0 +1,5 @@
+name: synthesizer
+agent: synthesizer
+model: ""
+context_length: 32768
+max_output_tokens: 4096

@@ -1,0 +1,9 @@
+name: pipeline
+agent: pipeline
+max_plan_steps: 6
+max_planner_retries: 2
+max_step_retries: 2
+max_replans: 1
+context_max_chars: 2000
+parallel_workers: 4
+agent_configs_dir: "config/agents"

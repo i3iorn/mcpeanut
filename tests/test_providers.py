@@ -40,6 +40,35 @@ def test_provider_name_is_case_and_space_insensitive():
     assert create_provider("  Ollama ", settings()).model == "some-model"
 
 
+def test_llama_cpp_is_registered():
+    """The llama.cpp provider is registered and discoverable."""
+    assert "llama.cpp" in available_providers()
+
+
+def test_llama_cpp_rejects_missing_sdk(monkeypatch):
+    """A llama.cpp provider whose package is absent fails on selection."""
+    for name in list(sys.modules):
+        if name.startswith("mcpeanut.providers.llama_cpp"):
+            monkeypatch.delitem(sys.modules, name)
+
+    monkeypatch.setitem(sys.modules, "llama_cpp", None)
+
+    with pytest.raises(ProviderNotAvailableError, match="pip install llama-cpp-python"):
+        create_provider("llama.cpp", settings())
+
+
+def test_llama_cpp_name_is_case_and_space_insensitive_via_registry():
+    """The provider name is normalized like ollama's (no model load)."""
+    from mcpeanut.providers import ProviderNotAvailableError
+
+    # An unknown-cased name that IS registered must not raise UnknownProviderError;
+    # it reaches the loader, which fails because the model file doesn't exist.
+    # Llama.cpp raises ValueError for missing model paths, which ProviderNotAvailableError
+    # wraps for a consistent user experience.
+    with pytest.raises(ProviderNotAvailableError, match="Model path does not exist"):
+        create_provider("  LLAMA.CPP  ", settings(model="/nonexistent/model.gguf"))
+
+
 def test_unknown_provider_names_the_available_ones():
 
     with pytest.raises(UnknownProviderError) as excinfo:

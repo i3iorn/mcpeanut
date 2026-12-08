@@ -16,7 +16,16 @@ CONFIG_DIR_ENV_VAR = "MCPEANUT_CONFIG_DIR"
 
 
 def _packaged_config_dir() -> Path:
-    return Path("C:\\Users\\micro\\Code\\Projects\\mcpeanut\\config")
+    """The directory holding the mcpeanut.yaml shipped in the wheel.
+
+    Resolved relative to this module rather than the current working
+    directory so a checkout and an installed package behave the same
+    way. ``pyproject.toml`` declares the YAML as package data; if this
+    path ever stops containing it, every entry point (including
+    ``--help``) fails on import.
+    """
+
+    return Path(__file__).resolve().parent
 
 
 def resolve_config_dir() -> Path:

@@ -1,10 +1,33 @@
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from .layout import Box
 from .text import TerminalText
 from .types import Command, Tool
+
+
+_THINK_BLOCK_RE = re.compile(r"<think>(.*?)</think>", re.IGNORECASE | re.DOTALL)
+
+
+def _split_thinking(text: str) -> tuple[list[str], str]:
+    """Extract ``<think>...</think>`` blocks from ``text``.
+
+    Returns ``(thinking_blocks, final_output)`` where each thinking block
+    is stripped of outer whitespace and ``final_output`` has all thinking
+    blocks removed.
+    """
+    blocks: list[str] = []
+
+    def _collect(match: re.Match[str]) -> str:
+        inner = match.group(1).strip()
+        if inner:
+            blocks.append(inner)
+        return ""
+
+    final_output = _THINK_BLOCK_RE.sub(_collect, text).strip()
+    return blocks, final_output
 
 
 class PeanutWidgets:
@@ -34,19 +57,39 @@ class PeanutWidgets:
         # title-bar sequence or a screen-clear could be replayed
         # into the user's terminal verbatim.
         response = self.text.strip_ansi(response)
+        thinking_blocks, final_output = _split_thinking(response)
 
-        lines = self.text.wrap(
-            response,
-            content_width,
-        )
+        rendered_boxes: list[str] = []
 
-        return "\n".join(
-            self.box.render(
-                lines,
-                width=width,
-                title="MCPeanut",
+        if thinking_blocks:
+            thinking_text = "\n\n".join(thinking_blocks)
+            thinking_lines = self.text.wrap(thinking_text, content_width)
+            rendered_boxes.append(
+                "\n".join(
+                    self.box.render(
+                        thinking_lines,
+                        width=width,
+                        title="Thinking",
+                    )
+                )
             )
-        )
+
+        if final_output or not thinking_blocks:
+            lines = self.text.wrap(
+                final_output if thinking_blocks else response,
+                content_width,
+            )
+            rendered_boxes.append(
+                "\n".join(
+                    self.box.render(
+                        lines,
+                        width=width,
+                        title="MCPeanut",
+                    )
+                )
+            )
+
+        return "\n\n".join(rendered_boxes)
 
     def banner(
         self,
@@ -196,7 +239,6 @@ class PeanutWidgets:
         )
 
     def feedback_prompt(self, *, width: int, tags: Sequence[str] | None = None) -> str:
-        inner = width - 4
         lines = ["Rate: <rating> [#tag ...]  (Ctrl+C = skip)"]
         if tags:
             lines.append(f"Tags: {', '.join(tags)}")

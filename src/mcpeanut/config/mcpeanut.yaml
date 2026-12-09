@@ -309,3 +309,45 @@ coding:
 
   # Enable/disable finding persistence
   persist_findings: true
+
+# ------------------------------------------------------------
+# daemon — background daemon configuration
+# ------------------------------------------------------------
+daemon:
+  # Whether the background daemon is enabled. When false, mcpeanut
+  # runs as a one-shot CLI and IPC-based commands (tasks, validate,
+  # watch, logs --follow) report "daemon not running" and exit 2.
+  enabled: true
+
+  # Path to the Unix domain socket / named pipe the daemon listens on.
+  # null uses the platform default (see daemon.ipc.default_socket_path).
+  socket_path: null
+
+  # Path to the PID file the daemon writes to prevent multiple instances.
+  # null uses the platform temp directory.
+  pid_file: null
+
+  # Path to the SQLite database for persistent task state.
+  # null uses <workspace>/mcpeanut_coding.db.
+  db_path: null
+
+  # Directory for git version snapshots.
+  # null uses <workspace>/.mcpeanut_versions.
+  versions_dir: null
+
+  # ntfy topic for disturbance alerts. null disables ntfy alerts.
+  ntfy_topic: null
+
+  # ntfy server used for alerts.
+  ntfy_server: "https://ntfy.sh"
+
+  # Workspace paths the daemon watches for file changes (disturbance
+  # detection). Empty list disables watching.
+  watch_paths: []
+
+  # Seconds between filesystem watch polls (fallback when inotify is
+  # unavailable).
+  poll_interval: 5.0
+
+  # Seconds between periodic re-validation sweeps of pending tasks.
+  validation_interval: 300.0

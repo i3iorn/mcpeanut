@@ -5,7 +5,6 @@ from typing import Any
 
 import httpx
 
-import mcpeanut
 from mcpeanut.logging import get_logger
 
 _logger = get_logger("mcp_client.transport.http")

@@ -5,14 +5,20 @@ within the resource constraints of the target hardware.
 """
 
 import asyncio
-import time
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import pytest_asyncio
 
-from mcpeanut.runtime.inference_lock import INFERENCE_LOCK, InferenceLock
-from mcpeanut.runtime.model_profiles import ModelProfile, MODEL_PROFILES, get_profile
-from mcpeanut.runtime.scheduler import InferenceRequest, InferenceResult, InferencePriority, INFERENCE_SCHEDULER
+from mcpeanut.runtime.inference_lock import InferenceLock
+from mcpeanut.runtime.model_profiles import MODEL_PROFILES, get_profile
+from mcpeanut.runtime.scheduler import InferenceRequest, InferencePriority, INFERENCE_SCHEDULER
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _cleanup_scheduler():
+    yield
+    await INFERENCE_SCHEDULER.stop(drain=False)
+    INFERENCE_SCHEDULER.clear_results()
 
 
 @pytest.fixture

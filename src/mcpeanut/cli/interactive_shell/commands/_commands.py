@@ -35,7 +35,7 @@ quit_command = InteractiveCommand(
 # ----------------------------------------------------------------------
 
 def clear_fn(command_input: CommandInput) -> CommandResult:
-    print("\033[2J\033[H", end="")
+    output.terminal.write("\033[2J\033[H")
 
     output.banner(
         model=command_input.provider.model,
@@ -223,9 +223,7 @@ def model_fn(command_input: CommandInput) -> CommandResult:
             state=CommandState(model=requested_model),
         )
 
-    print(
-        f"\nModel: {command_input.provider.model}\n"
-    )
+    output.info(f"\nModel: {command_input.provider.model}\n")
 
     return CommandResult(
         handled=True,
@@ -250,12 +248,6 @@ model_command = InteractiveCommand(
 # ----------------------------------------------------------------------
 # /models
 # ----------------------------------------------------------------------
-
-def models_fn(command_input: CommandInput) -> CommandResult:
-    return CommandResult(
-        handled=True,
-    )
-
 
 models_command = InteractiveCommand(
     name="/models",

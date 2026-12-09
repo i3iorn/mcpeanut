@@ -28,9 +28,12 @@ def ask_feedback(
     if not _is_feedback_enabled():
         return
 
-    sink = sink or _default_sink()
+    # No TTY means there is nobody to type feedback; skip silently
+    # so a background daemon never blocks waiting for input.
+    if not output.is_tty:
+        return
 
-    tags = ", ".join(t.value for t in FeedbackTag)
+    sink = sink or _default_sink()
 
     try:
         if spinner is not None:

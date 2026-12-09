@@ -3,16 +3,37 @@ from __future__ import annotations
 import contextlib
 import sys
 from collections.abc import Iterator, Sequence
+from typing import Any
 from warnings import warn
 
 from mcpeanut.config import SHOW_SPINNER, VERBOSITY
+from mcpeanut.presentation.colors import (
+    BRIGHT_CYAN,
+    BRIGHT_GREEN,
+    BRIGHT_RED,
+    BRIGHT_YELLOW,
+    CYAN,
+    ColorTheme,
+    DEFAULT_THEME,
+    Style,
+    styled,
+)
+from mcpeanut.presentation.components import (
+    Panel,
+    Table,
+    Column,
+    Rule,
+    ProgressBar,
+    CodeBlock,
+)
+from mcpeanut.presentation.formatters import ResultFormatter
 from mcpeanut.presentation.layout import Box
+from mcpeanut.presentation.spinner import Spinner as PresentationSpinner
 from mcpeanut.presentation.style import ROUNDED
 from mcpeanut.presentation.terminal import Terminal
 from mcpeanut.presentation.text import TerminalText
 from mcpeanut.presentation.types import Command, Tool
 from mcpeanut.presentation.widgets import PeanutWidgets
-from mcpeanut.spinner import Spinner
 
 
 MIN_VERBOSITY = 0
@@ -20,7 +41,14 @@ MAX_VERBOSITY = 3
 
 
 class Output:
-    """Application-facing terminal output."""
+    """Application-facing terminal output.
+
+    Built on top of mcpeanut.presentation components.  Provides
+    the same methods as before plus new structured-output methods
+    (panels, tables, rules, progress bars, formatted tool results,
+    JSON, etc.).
+    """
+
     PROMPT = "🥜 mcp> "
 
     def __init__(
@@ -29,16 +57,17 @@ class Output:
         widgets: PeanutWidgets,
         verbosity: int | None = None,
         show_spinner: bool | None = None,
+        theme: ColorTheme | None = None,
     ):
         self.terminal = terminal
         self.widgets = widgets
+        self.theme = theme or DEFAULT_THEME
 
-        # Runtime state, not frozen module constants: the config
-        # file supplies the default, and the CLI overrides it once
-        # arguments are parsed (see cli.main). Reading the config
-        # constant directly at each call site — which is what this
-        # used to do — made -v/-vv/-vvv and --silent inert, since
-        # nothing could change the value after import.
+        self._formatter = ResultFormatter(
+            text=TerminalText(),
+            theme=self.theme,
+        )
+
         self._verbosity = (
             VERBOSITY if verbosity is None else verbosity
         )
@@ -47,20 +76,24 @@ class Output:
         )
 
     @property
-    def verbosity_level(self) -> int:
-        """The threshold messages are currently gated against."""
+    def is_tty(self) -> bool:
+        """True when both stdout and stderr are attached to a TTY.
 
+        Background-daemon mode typically has no TTY; this gate lets
+        output degrade gracefully (no spinners, no escape codes,
+        plain text to the log) instead of crashing or emitting
+        control characters into a pipe.
+        """
+
+        out = getattr(sys.stdout, "isatty", lambda: False)()
+        err = getattr(sys.stderr, "isatty", lambda: False)()
+        return bool(out and err)
+
+    @property
+    def verbosity_level(self) -> int:
         return self._verbosity
 
     def set_verbosity(self, level: int) -> None:
-        """Set the threshold `verbosity()` messages are gated against.
-
-        An out-of-range level warns once and is clamped rather than
-        raising: this value can come from a hand-edited
-        mcpeanut.yaml, and a typo there should not take down the
-        whole CLI.
-        """
-
         if not isinstance(level, int) or isinstance(level, bool):
             raise TypeError(
                 f"Verbosity level must be an int, not {type(level).__name__}."
@@ -75,6 +108,189 @@ class Output:
             level = max(MIN_VERBOSITY, min(MAX_VERBOSITY, level))
 
         self._verbosity = level
+
+    # ---------------------------------------------------------------
+    # Colored status messages
+    # ---------------------------------------------------------------
+
+    def status(self, message: str) -> None:
+        self._write_stderr(styled("• ", fg=BRIGHT_CYAN, bold=True) + message)
+
+    def success(self, message: str) -> None:
+        self._write_stderr(styled("✓ ", fg=BRIGHT_GREEN, bold=True) + message)
+
+    def error(self, message: str) -> None:
+        self._write_stderr(styled("✗ ", fg=BRIGHT_RED, bold=True) + message)
+
+    def warning(self, message: str) -> None:
+        self._write_stderr(styled("⚠ ", fg=BRIGHT_YELLOW, bold=True) + message)
+
+    def info(self, message: str) -> None:
+        self._write_stderr(styled("ℹ ", fg=CYAN) + message)
+
+    def _write_stderr(self, text: str) -> None:
+        try:
+            print(text, file=self.terminal.stderr if self.terminal.stderr is not None else sys.stderr)
+        except (OSError, BrokenPipeError):
+            # No usable stderr (background daemon, closed stream):
+            # best-effort only, never crash the daemon over output.
+            pass
+
+    def _safe_write(self, text: str) -> None:
+        """Write to stdout, degrading silently when no stream exists."""
+        try:
+            self.terminal.write(text)
+        except (OSError, BrokenPipeError):
+            pass
+
+    # ---------------------------------------------------------------
+    # Structured output (new)
+    # ---------------------------------------------------------------
+
+    def panel(
+        self,
+        content: Sequence[str],
+        *,
+        width: int | None = None,
+        title: str | None = None,
+        border_color: str | None = None,
+    ) -> None:
+        width = width or self.terminal.width()
+        style = None
+        if border_color:
+            style = Style(fg=border_color)
+        panel = Panel(
+            TerminalText(),
+            theme=self.theme,
+            style=ROUNDED,
+            title=title,
+            border_style=style,
+        )
+        self.terminal.write()
+        self.terminal.write(panel.render(content, width=width))
+        self.terminal.write()
+
+    def rule(
+        self,
+        *,
+        width: int | None = None,
+        title: str | None = None,
+    ) -> None:
+        width = width or self.terminal.width()
+        rule = Rule(
+            text=TerminalText(),
+            theme=self.theme,
+        )
+        self.terminal.write()
+        self.terminal.write(rule.render(width=width, title=title))
+        self.terminal.write()
+
+    def table(
+        self,
+        columns: Sequence[Column],
+        rows: Sequence[Sequence[str]],
+        *,
+        width: int | None = None,
+    ) -> None:
+        width = width or self.terminal.width()
+        table = Table(
+            columns=list(columns),
+            text=TerminalText(),
+            theme=self.theme,
+            style=ROUNDED,
+        )
+        self.terminal.write()
+        self.terminal.write(table.render(rows, width=width))
+        self.terminal.write()
+
+    def progress(
+        self,
+        *,
+        total: int,
+        completed: int,
+        label: str | None = None,
+        width: int | None = None,
+    ) -> None:
+        width = width or self.terminal.width()
+        bar = ProgressBar(
+            total=total,
+            width=min(width - 10, 40),
+            completed=completed,
+            theme=self.theme,
+            label=label,
+        )
+        self.terminal.write(bar.render())
+
+    def json(
+        self,
+        data: Any,
+        *,
+        width: int | None = None,
+        title: str | None = None,
+    ) -> None:
+        width = width or self.terminal.width()
+        self.terminal.write()
+        self.terminal.write(
+            self._formatter.json(data, width=width, title=title)
+        )
+        self.terminal.write()
+
+    def code(
+        self,
+        code: str,
+        *,
+        width: int | None = None,
+        language: str | None = None,
+        title: str | None = None,
+        line_numbers: bool = False,
+    ) -> None:
+        width = width or self.terminal.width()
+        self.terminal.write()
+        block = CodeBlock(
+            code,
+            text=TerminalText(),
+            language=language,
+            theme=self.theme,
+            title=title,
+            line_numbers=line_numbers,
+        )
+        self.terminal.write(block.render(width=width))
+        self.terminal.write()
+
+    def tool_result(
+        self,
+        result: Any,
+        *,
+        width: int | None = None,
+        tool_name: str | None = None,
+    ) -> None:
+        width = width or self.terminal.width()
+        self.terminal.write()
+        self.terminal.write(
+            self._formatter.tool_result(
+                result,
+                width=width,
+                tool_name=tool_name,
+            )
+        )
+        self.terminal.write()
+
+    def tool_results(
+        self,
+        results: list[tuple[str, Any]],
+        *,
+        width: int | None = None,
+    ) -> None:
+        width = width or self.terminal.width()
+        self.terminal.write()
+        self.terminal.write(
+            self._formatter.tool_results(results, width=width)
+        )
+        self.terminal.write()
+
+    # ---------------------------------------------------------------
+    # Existing methods (unchanged behavior)
+    # ---------------------------------------------------------------
 
     def response(
         self,
@@ -165,15 +381,6 @@ class Output:
             tags=tags,
         )
 
-    def status(self, message: str) -> None:
-        print(f"• {message}", file=sys.stderr)
-
-    def success(self, message: str) -> None:
-        print(f"✓ {message}", file=sys.stderr)
-
-    def error(self, message: str) -> None:
-        print(f"✗ {message}", file=sys.stderr)
-
     def verbosity(self, lvl: int, msg: str) -> None:
         if lvl < MIN_VERBOSITY or lvl > MAX_VERBOSITY:
             raise ValueError(f"Verbosity levels available is 0-3. Attempted to use {lvl}.")
@@ -182,40 +389,32 @@ class Output:
             raise TypeError(f"Message must be of type str, not {type(msg)}.")
 
         if lvl <= self._verbosity:
-            print(str("v"*lvl).rjust(6) + " " + msg)
+            print(str("v" * lvl).rjust(6) + " " + msg)
 
     @contextlib.contextmanager
     def spinner(
         self,
         message: str,
-    ) -> Iterator[Spinner | None]:
+    ) -> Iterator[PresentationSpinner | None]:
         """Run with a progress spinner, if one is enabled.
 
-        The one place the "start a spinner iff allowed, always
-        stop it" pattern lives. Both model loops — the plain
-        runner and the orchestration pipeline — run underneath
-        this, so the two execution paths present the same
-        progress affordance instead of one spinning and the
-        other sitting quietly.
-
-        Reads `self.show_spinner` at entry (the CLI's --silent
-        turns it off), never the frozen config constant.
-
-        Yields the active Spinner (or None when disabled) so the
-        calling workflow can update its message — e.g. flip to
-        "Stopping current request" when a stop is requested.
+        Skips entirely when `show_spinner` is False (e.g. --silent or
+        background daemon mode), yielding None so the caller can
+        continue without a spinner.
         """
 
-        spinner = Spinner(message) if self.show_spinner else None
+        if not self.show_spinner:
+            yield None
+            return
 
-        if spinner is not None:
-            spinner.start()
+        spinner = PresentationSpinner(message)
+
+        spinner.start()
 
         try:
             yield spinner
         finally:
-            if spinner is not None:
-                spinner.stop()
+            spinner.stop()
 
 
 # ============================================================

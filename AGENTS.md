@@ -1,5 +1,15 @@
 # AGENTS.md
 
+## Vision: mcpeanut as a background agent (Jarvis-style)
+
+mcpeanut is evolving from a reactive CLI tool into a persistent background agent — think Jarvis in Iron Man, not RoboCop or Terminator:
+
+- **Runs in the background**, not as a one-shot command. It watches workspaces, catches disturbances (file drift, test regressions, lint failures), and improves processes continuously.
+- **Proactive validation**: every LLM/code suggestion is validated against its claimed diff (diff match + round-trip + accuracy suite) before it lands.
+- **Issue detection first**: findings and failures are recorded persistently and surfaced via structured logs, not just terminal output.
+- **Resumable and interrupt-safe**: work is stored in SQLite (task state, version snapshots) so it survives restarts, model failures, or being preempted.
+- **No interactive-user assumptions**: avoid blocking stdin, long synchronous holds without progress, or prompts that require a human at the terminal.
+
 ## Commands
 - Dev install: `pip install -e ".[dev]"` (src-layout, Python 3.10+; `mcpeanut = mcpeanut:main` console script).
 - Tests: `python -m pytest -q` (config in `pyproject.toml`: `testpaths = ["tests"]`, `pythonpath = ["src", "tests"]`).
@@ -23,3 +33,10 @@
 - `mcpeanut --help` is authoritative for CLI flags (config defaults load at import time, so it's always current).
 - Structured JSONL logs always land in `logs/mcpeanut.jsonl` regardless of `-v`/`--silent` (those only affect terminal output). `--log-level TRACE` is a real level above DEBUG.
 - `src/mcpeanut/hooks/README.md` is stale: its samples import a nonexistent `hook_engine.api.public`. Ignore it; the real API is `from mcpeanut.hooks import HOOKS, LISTENERS, ENGINE, HOOK, HookRequest, HookSpec, ListenerSpec`.
+
+## Background-agent operational guidelines (new with Jarvis vision)
+- **Prefer async / non-blocking**: any I/O that could stall (model calls, subprocess checks, file watches) should be cancellable and report progress so a background loop can interleave work.
+- **Persist state before mutating**: snapshot files via `VersionStore` before applying patches; record patches and validation results in `TaskStateStore` so a background worker can resume after a restart.
+- **Log everything to JSONL**: background work has no terminal observer. Use `mcpeanut.logging` / `logs/mcpeanut.jsonl` for findings, mismatches, rollbacks, and repairs — not `print`.
+- **Fail closed, report open**: when a validation check fails, roll back and mark the task `FAILED` rather than silently proceeding; emit a finding so the disturbance is visible.
+- **No stdin/stdout assumptions**: `mcpeanut validate`, `--verify`, and background loops must not require an interactive user; they exit with codes and write reports.

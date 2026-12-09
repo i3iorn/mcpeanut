@@ -4,7 +4,6 @@ import json
 import queue
 import socket
 import threading
-import time
 from typing import Any, Optional
 
 from mcpeanut.logging import get_logger

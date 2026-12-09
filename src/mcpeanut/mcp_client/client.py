@@ -138,15 +138,18 @@ class MCPClient:
         _logger.info(
             "Stopping MCP server '%s'",
             self.name,
-            extra={"event": "mcp_client_close_verbose", "server_name": self.name, "next_to_close": self.transport.__class__.__name__},
+            extra={"event": "mcp_client_close", "server_name": self.name, "next_to_close": self.transport.__class__.__name__},
         )
+
+        if verbose:
+            output.verbosity(1, f"Stopping MCP server '{self.name}'")
 
         try:
             self.transport.close()
         except Exception:
-            _logger.error(
-                "Error when trying to close transport'%s'",
-                self.transport.__class__.__name__
+            _logger.exception(
+                "Error when trying to close transport '%s'",
+                self.transport.__class__.__name__,
             )
 
     # --------------------------------------------------------

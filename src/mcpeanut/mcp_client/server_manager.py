@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any
@@ -9,6 +8,7 @@ from .client import MCPClient
 from .tool_result import MCPToolResult
 from ..config import ServerConfig
 from ..logging import get_logger
+from ..output import output
 
 _logger = get_logger(__name__)
 
@@ -128,10 +128,9 @@ class MCPServerManager:
                         name,
                     )
 
-                    print(
-                        f"Warning: MCP server '{name}' failed to start "
-                        f"({error}); its tools will be unavailable.",
-                        file=sys.stderr,
+                    output.warning(
+                        f"MCP server '{name}' failed to start "
+                        f"({error}); its tools will be unavailable."
                     )
 
                 else:
@@ -240,12 +239,11 @@ class MCPServerManager:
                         f"{server_name}.{original_name}"
                     )
 
-                    print(
-                        f"Warning: tool '{original_name}' from "
+                    output.warning(
+                        f"tool '{original_name}' from "
                         f"server '{server_name}' collides with an "
                         "already-registered tool of the same name; "
-                        f"exposing it as '{effective_name}'.",
-                        file=sys.stderr,
+                        f"exposing it as '{effective_name}'."
                     )
 
                 self._tool_owners[effective_name] = _ToolOwner(

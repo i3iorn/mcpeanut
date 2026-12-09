@@ -7,7 +7,6 @@ from mcpeanut.stop import StopRequest, StopRequested
 
 from mcpeanut.tools import ToolExecutor
 from mcpeanut.providers import ProviderMessage, ProviderClient
-from mcpeanut.feedback import ask_feedback
 from .config import AgentConfig
 from .loop import AgentLoop
 from .conversation import Conversation
@@ -56,7 +55,6 @@ class Agent:
 
     def with_new_model(self, requested_model: str) -> Agent:
         from dataclasses import replace
-        from mcpeanut.providers.settings import ModelSettings
 
         updated_config = replace(
             self.provider.config,
@@ -173,128 +171,6 @@ class Agent:
                 raise
 
     # ========================================================
-    # Agent loop
-    # ========================================================
-
-    # Loop logic is delegated to AgentLoop (agent/loop.py) to keep
-    # iteration logic separate from agent state management.
-    def _run_loop(
-        self,
-        stop: StopRequest | None = None,
-    ) -> str:
-        """Run the model/tool loop."""
-
-        for iteration in range(self.config.max_iterations):
-
-            if stop is not None:
-                stop.raise_if_requested()
-
-            _logger.debug(
-                "Agent iteration started.",
-                extra={
-                    "event": "agent_iteration_started",
-                    "iteration": iteration + 1,
-                    "max_iterations": self.config.max_iterations,
-                },
-            )
-
-            response = self._ask_model()
-
-            # Store the reply whole, tool calls included: the model
-            # needs to see what it asked for alongside the results
-            # that answer it.
-            #
-            # Empty response: no content or tool calls to record.
-            if not (response.is_empty and not response.has_tool_calls):
-
-                self.conversation.add_message(
-                    response.to_conversation_message()
-                )
-
-                _logger.debug(
-                    "Assistant message added.",
-                    extra={
-                        "event": "assistant_message_added",
-                        "iteration": iteration + 1,
-                        "message_count": len(self.conversation.messages),
-                    },
-                )
-
-            # ------------------------------------------------
-            # Tool calls
-            # ------------------------------------------------
-
-            if response.has_tool_calls:
-
-                _logger.info(
-                    "Model requested tool calls.",
-                    extra={
-                        "event": "agent_tool_calls_requested",
-                        "iteration": iteration + 1,
-                        "tool_call_count": len(response.tool_calls),
-                        "tool_names": [tc.name for tc in response.tool_calls],
-                    },
-                )
-
-                self.tool_runner.run_tool_calls(
-                    response, self.conversation
-                )
-                continue
-
-            # ------------------------------------------------
-            # Final response
-            # ------------------------------------------------
-
-            if not response.is_empty:
-
-                _logger.info(
-                    "Final response received.",
-                    extra={
-                        "event": "agent_final_response",
-                        "iteration": iteration + 1,
-                        "content_preview": response.content[:200],
-                    },
-                )
-
-                return response.content.strip()
-
-            # ------------------------------------------------
-            # Empty response
-            # ------------------------------------------------
-
-            if self._is_last_iteration(iteration):
-
-                _logger.warning(
-                    "Model returned empty response on last iteration.",
-                    extra={
-                        "event": "agent_empty_last_iteration",
-                        "iteration": iteration + 1,
-                    },
-                )
-
-                return self._empty_response_message()
-
-            _logger.debug(
-                "Model returned empty response; retrying.",
-                extra={
-                    "event": "agent_empty_retry",
-                    "iteration": iteration + 1,
-                },
-            )
-
-            self._request_response()
-
-        _logger.error(
-            "Iteration limit reached.",
-            extra={
-                "event": "agent_iteration_limit",
-                "max_iterations": self.config.max_iterations,
-            },
-        )
-
-        return self._iteration_limit_message()
-
-    # ========================================================
     # Model
     # ========================================================
 
@@ -352,50 +228,7 @@ class Agent:
             system=self.conversation.system_prompt,
         )
         self._log_model_reply(response)
-        # Optional interactive feedback mode after every model call.
-        last_user_prompt = (
-            self.conversation.messages[-2]["content"]
-            if len(self.conversation.messages) >= 2
-            else ""
-        )
-        ask_feedback(
-            prompt=last_user_prompt or "",
-            answer=response.content,
-            model=self.get_model_name(),
-            spinner=spinner,
-        )
         return response
-
-    # ========================================================
-    # Empty responses
-    # ========================================================
-
-    def _request_response(self) -> None:
-
-        self.conversation.add_user(
-            "Please provide a response to the user's request."
-        )
-
-    def _empty_response_message(self) -> str:
-
-        return (
-            "MCPeanut did not receive a usable "
-            "response from the model."
-        )
-
-    # ========================================================
-    # Iteration
-    # ========================================================
-
-    def _is_last_iteration(
-        self,
-        iteration: int,
-    ) -> bool:
-
-        return (
-            iteration
-            >= self.config.max_iterations - 1
-        )
 
     def _iteration_limit_message(self) -> str:
 

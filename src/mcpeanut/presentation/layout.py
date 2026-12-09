@@ -60,7 +60,7 @@ class Box:
         if not title:
             return (
                 style.top_left
-                + style.top * (width - 1)
+                + style.top * (width - 2)
                 + style.top_right
             )
 
@@ -75,7 +75,7 @@ class Box:
 
         remaining = max(
             0,
-            available - self.text.width(label),
+            available - (self.text.width(label) - 1),
         )
 
         return (
@@ -101,6 +101,19 @@ class Box:
         width: int,
         align: Align,
     ) -> str:
+        """Align text within a box.
+
+        Args:
+            value: The text to align.
+            width: The width of the content area (excluding padding).
+            align: Text alignment.
+
+        Returns:
+            The aligned text.
+
+        Raises:
+            ValueError: If an unsupported alignment is provided.
+        """
         match align:
             case "left":
                 return self.text.pad(value, width)
@@ -110,5 +123,6 @@ class Box:
                 return self.text.right(value, width)
             case _:
                 raise ValueError(
-                    f"Unsupported alignment: {align!r}"
+                    f"Unsupported alignment '{align}'. "
+                    f"Supported alignments are: 'left', 'center', 'right'."
                 )

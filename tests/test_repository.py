@@ -4,13 +4,11 @@ These tests validate the core indexing and search functionality
 that enables persistent code-search across sessions.
 """
 
-import os
 import tempfile
 from pathlib import Path
 
-import pytest
 
-from mcpeanut.repository import RepositoryIndexer, SourceFile, scan_source_files, detect_language
+from mcpeanut.repository import RepositoryIndexer, scan_source_files, detect_language
 
 
 def _cleanup_db(db_path: Path) -> None:

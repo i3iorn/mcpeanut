@@ -2,12 +2,14 @@ import difflib
 import re
 import shlex
 
+from .intent_router import classify_intent
+from .commands import CommandResult, COMMAND_REGISTRY, CommandInput
 from mcpeanut.tools import ToolRegistry
 from mcpeanut.providers import ProviderClient
-from .commands import CommandResult, COMMAND_REGISTRY, CommandInput
 from mcpeanut.feedback import FeedbackSink
 from mcpeanut.logging import get_logger
 from mcpeanut.output import output
+from ..coding_command import run_coding_command
 
 _logger = get_logger("interactive_shell.command_handler")
 
@@ -82,6 +84,27 @@ class CommandHandler:
             )
             raise
 
+    def _handle_intent(self, intent: str, prompt: str) -> CommandResult:
+        """Handle a natural language intent by invoking the corresponding CLI subcommand."""
+        if intent == "coding":
+            # Treat the whole prompt as the request argument to the coding command.
+            run_coding_command([prompt])
+            return CommandResult(
+                handled=True,
+                message=["Coding task invoked."],
+            )
+        if intent == "eval":
+            return CommandResult(
+                handled=True,
+                message=["Eval intent not supported via natural language."],
+            )
+        if intent == "config":
+            return CommandResult(
+                handled=True,
+                message=["Config intent not supported via natural language."],
+            )
+        return CommandResult(handled=False, pass_to_agent=True)
+
     def handle(
         self,
         prompt: str,
@@ -116,6 +139,12 @@ class CommandHandler:
                 handled=False,
                 pass_to_agent=True,
             )
+
+        # Natural language intent routing: if the prompt looks like a
+        # known subcommand intent, invoke that subcommand directly.
+        intent = classify_intent(prompt)
+        if intent is not None:
+            return self._handle_intent(intent, prompt)
 
         command_name = parts[0]
 

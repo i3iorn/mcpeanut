@@ -10,6 +10,7 @@ from ..config import (
     unset_user_setting,
     user_settings_path,
 )
+from mcpeanut.output import output
 
 
 def build_config_parser() -> argparse.ArgumentParser:
@@ -80,7 +81,7 @@ def run_config_command(argv: list[str]) -> int:
             parser.error(str(exc))
             return 2
 
-        print(
+        output.success(
             f"Set '{args.key}' = '{args.value}' in "
             f"{user_settings_path()}"
         )
@@ -92,10 +93,10 @@ def run_config_command(argv: list[str]) -> int:
         value = get_user_setting(args.key)
 
         if value is None:
-            print(f"'{args.key}' is not set.")
+            output.info(f"'{args.key}' is not set.")
             return 1
 
-        print(value)
+        output.success(value)
 
         return 0
 
@@ -104,12 +105,12 @@ def run_config_command(argv: list[str]) -> int:
         removed = unset_user_setting(args.key)
 
         if removed:
-            print(
+            output.success(
                 f"Removed '{args.key}' from "
                 f"{user_settings_path()}"
             )
         else:
-            print(f"'{args.key}' was not set.")
+            output.info(f"'{args.key}' was not set.")
 
         return 0
 
@@ -118,10 +119,10 @@ def run_config_command(argv: list[str]) -> int:
         try:
             settings = load_user_settings()
         except RuntimeError as exc:
-            print(str(exc))
+            output.error(str(exc))
             return 1
 
-        print(
+        output.info(
             f"Persistent settings "
             f"({user_settings_path()}):"
         )
@@ -134,8 +135,8 @@ def run_config_command(argv: list[str]) -> int:
 
             status = value if value is not None else "(not set)"
 
-            print(f"  {cli_key:<16} {status}")
-            print(f"    {option.description}")
+            output.verbosity(1, f"  {cli_key:<16} {status}")
+            output.verbosity(1, f"    {option.description}")
 
         return 0
 

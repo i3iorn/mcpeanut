@@ -28,6 +28,7 @@ _TOOLS_SECTION = _loader.section(_RAW, "tools")
 _INTERACTIVE_SECTION = _loader.section(_RAW, "interactive")
 _DISPLAY = _loader.section(_RAW, "display")
 _LOGGING_SECTION = _loader.section(_RAW, "logging")
+_DAEMON_SECTION = _loader.section(_RAW, "daemon")
 
 
 def _require(section: dict[str, Any], key: str, section_name: str) -> Any:

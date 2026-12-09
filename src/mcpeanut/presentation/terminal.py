@@ -45,7 +45,35 @@ class Terminal:
         return max(minimum, self.size().columns)
 
     def write(self, text: str = "") -> None:
-        print(text, file=self.stdout if self.stdout is not None else sys.stdout)
+        try:
+            stream = self.stdout if self.stdout is not None else sys.stdout
+            print(text, file=stream)
+        except (OSError, BrokenPipeError):
+            # No usable stdout (background daemon, closed stream):
+            # best-effort only, never crash over output.
+            pass
+        except UnicodeEncodeError:
+            # Console code page (e.g. Windows cp1252) can't encode all
+            # Unicode characters. Replace them rather than crashing.
+            try:
+                stream = self.stdout if self.stdout is not None else sys.stdout
+                encoding = stream.encoding or "utf-8"
+                safe_text = text.encode(encoding, errors="replace").decode(encoding)
+                print(safe_text, file=stream)
+            except (OSError, BrokenPipeError):
+                pass
 
     def error(self, text: str = "") -> None:
-        print(text, file=self.stderr if self.stderr is not None else sys.stderr)
+        try:
+            stream = self.stderr if self.stderr is not None else sys.stderr
+            print(text, file=stream)
+        except (OSError, BrokenPipeError):
+            pass
+        except UnicodeEncodeError:
+            try:
+                stream = self.stderr if self.stderr is not None else sys.stderr
+                encoding = stream.encoding or "utf-8"
+                safe_text = text.encode(encoding, errors="replace").decode(encoding)
+                print(safe_text, file=stream)
+            except (OSError, BrokenPipeError):
+                pass

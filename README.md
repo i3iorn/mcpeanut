@@ -119,6 +119,45 @@ Three roles are involved, each of which can use a different model (see `llm.plan
 When a step exhausts its retries, the harness escalates back to the planner with the
 failure and what already succeeded, and tries a revised plan.
 
+## Coding tasks (MC-004 / MC-005 / MC-006)
+
+`mcpeanut coding` runs a dedicated coding workflow that extracts requirements, investigates
+the repository, builds a plan, executes patches, verifies output, and reports findings.
+
+```bash
+# Run a coding task with repository investigation (MC-003)
+mcpeanut coding "Fix the parsing bug in src/utils.py"
+
+# Run against another workspace / reuse a repository index (MC-003)
+mcpeanut coding "Refactor the auth module" --workspace /path/to/repo --indexer-db repo-index.db
+
+# Enable verification checks (MC-005)
+mcpeanut coding "Implement a quicksort function" --verify
+
+# Run Python syntax checks on patched files (MC-006; enabled by default)
+mcpeanut coding "Fix the parsing bug" --check-syntax
+
+# Limit plan steps and findings
+mcpeanut coding "Rewrite the config parser" --max-steps 5 --max-findings 10
+```
+
+The coding engine uses:
+
+- **Requirements extraction** — turns a plain-language request into a structured
+  `TaskRequirements` object.
+- **Repository indexer (MC-003)** — a SQLite FTS5 index for fast keyword search across source
+  files, used to gather findings before planning.
+- **Plan builder** — builds deterministic plan steps from requirements.
+- **Patch handler protocol** — swappable per-step execution (null, model-driven, tool-driven).
+- **Error guards (MC-006)** — `SyntaxErrorGuard`, `IndentationErrorGuard`, `ImportErrorGuard`,
+  `NameErrorGuard`, `TypeErrorGuard`, `LinkerErrorGuard`, produced by `check_python_syntax()`
+  and by parsing compiler output via `parse_output()` / `guard_from_exception()`.
+- **Verification engine (MC-005)** — runs checks with bounded retries and exponential
+  backoff (`RepairPolicy`), producing a `VerificationReport`.
+
+All task state is persisted in a SQLite database via `TaskStateStore`, so a run can be
+inspected afterwards.
+
 ## Training and evaluating a tool-matching model
 
 The orchestration pipeline uses a separate model for each role, so the
@@ -183,6 +222,10 @@ CLI flags override the config per run. `mcpeanut --help` lists them all.
 cli/          argument parsing, config assembly, entry point
   interactive_shell/   the REPL, slash commands, ntfy input
 agent/        the plain agent loop and conversation state
+coding/       coding engine: requirements, plan, patch handling, error guards
+verification/ verification engine: checks, repair loop, task review
+repository/   repository indexer: SQLite FTS5 source-code search
+pipeline/     pipeline stages and agent orchestration
 tools/        provider-neutral tool call/definition/executor
 providers/    the provider seam — pick a backend with --provider
 messages.py   provider-neutral message model and roles
@@ -193,12 +236,58 @@ presentation/ terminal rendering widgets
 output.py     the shared terminal Output singleton
 spinner.py    progress spinner
 config/       mcpeanut.yaml loading, server configs, persisted user settings
+hooks/        event hook engine for extensible lifecycle listeners
+evaluation/   tool-matcher evaluation harness
 ```
 
 The provider seam is the extension point worth knowing about: `providers/__init__.py`
 maps a name to a loader, and the SDK import happens inside that loader, so adding a backend
 is one dict entry plus one adapter directory — and `import mcpeanut` never pulls in an SDK
 you aren't using.
+
+## Natural language routing
+
+The interactive shell routes natural language requests to the orchestration pipeline by
+default — no slash command is needed. Every prompt is passed through the planner, tool
+matcher, and synthesizer stages, so requests like “fix the parsing bug in src/utils.py” or
+“add unit tests for the config loader” are planned and executed automatically.
+
+Additionally, a lightweight intent router detects certain keywords and routes the prompt
+directly to the corresponding CLI subcommand. Currently supported intents:
+
+* **coding** – prompts containing words like “fix”, “implement”, “refactor”, “debug”,
+  etc. are sent to `mcpeanut coding` with the prompt as the request.
+* **eval** – detected but not yet supported via natural language.
+* **config** – detected but not yet supported via natural language.
+
+Slash commands (`/help`, `/tools`, `/model`, `/reload`, `/feedback`, `/history`, `/clear`,
+`/quit`) are still available for session control.
+
+## Entry points
+
+| Command | Does |
+| --- | --- |
+| `mcpeanut "<prompt>"` | Plain agent loop (one-shot or interactive) |
+| `mcpeanut --orchestrate "<prompt>"` | Multi-role planning pipeline |
+| `mcpeanut` (interactive shell) | Natural language chat — **defaults to orchestration mode** and routes prompts to the planner/tool-matcher/synthesizer pipeline. Supports slash commands and ntfy topics. |
+| `mcpeanut config ...` | Manage persisted config (servers-file, model, etc.) |
+| `mcpeanut eval <dataset.jsonl>` | Score a model on tool-matching |
+| `mcpeanut coding "<request>"` | Coding engine: requirements → plan → patch → verify |
+| `mcpeanut --tools` | List discovered MCP tools and exit |
+
+## Roadmap status (MC-001 through MC-006)
+
+| Ticket | Area | Implemented |
+| --- | --- | --- |
+| MC-001 | Llama.cpp provider | `src/mcpeanut/providers/llama_cpp/` — provider seam entry |
+| MC-002 | Runtime: scheduler + lock | `src/mcpeanut/runtime/` — inference scheduler, lock, model profiles |
+| MC-003 | Repository indexer | `src/mcpeanut/repository/` — SQLite FTS5 source search |
+| MC-004 | Coding engine | `src/mcpeanut/coding/engine.py` — requirements → plan → patch |
+| MC-005 | Verification engine | `src/mcpeanut/verification/` — checks, repair loop, task review |
+| MC-006 | Error guards | `src/mcpeanut/coding/error_guards.py` — guard catalog, parse_output, check_python_syntax |
+
+All six tickets are implemented and wired together through `mcpeanut coding` and the
+orchestration pipeline. See `PLAN.md` for the detailed ticket table.
 
 ## Contributing
 

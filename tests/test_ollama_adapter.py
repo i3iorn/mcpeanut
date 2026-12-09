@@ -344,6 +344,7 @@ def test_num_ctx_keeps_configured_value_when_metadata_hides_it(monkeypatch):
 
 
 def test_temperature_is_sent_when_configured(monkeypatch):
+    _stub_show(monkeypatch)
     client = OllamaClient(
         ModelSettings(
             model="test-model",
@@ -367,6 +368,7 @@ def test_temperature_is_sent_when_configured(monkeypatch):
 
 
 def test_temperature_is_omitted_when_not_configured(monkeypatch):
+    _stub_show(monkeypatch)
     client = OllamaClient(
         ModelSettings(
             model="test-model",

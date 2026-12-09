@@ -13,8 +13,6 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Optional
 
-from mcpeanut.runtime.model_profiles import ModelProfile
-
 
 @dataclass(frozen=True)
 class LockStats:
@@ -39,9 +37,17 @@ class InferenceLock:
     """
 
     def __init__(self) -> None:
-        self._lock = asyncio.Lock()
+        self._lock: Optional[asyncio.Lock] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._stats = LockStats()
         self._current_task: Optional[asyncio.Task] = None
+
+    def _get_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        if self._lock is None or self._loop is not loop:
+            self._lock = asyncio.Lock()
+            self._loop = loop
+        return self._lock
 
     @asynccontextmanager
     async def acquire(self, role: str, *, timeout: Optional[float] = None):
@@ -55,13 +61,14 @@ class InferenceLock:
         Yields:
             A string token identifying this acquisition (for logging).
         """
+        lock = self._get_lock()
         token = f"{role}-{time.monotonic_ns()}"
         start = time.monotonic()
         try:
             if timeout is not None:
-                await asyncio.wait_for(self._lock.acquire(), timeout=timeout)
+                await asyncio.wait_for(lock.acquire(), timeout=timeout)
             else:
-                await self._lock.acquire()
+                await lock.acquire()
         except asyncio.TimeoutError:
             raise
 
@@ -75,7 +82,7 @@ class InferenceLock:
         try:
             yield token
         finally:
-            self._lock.release()
+            lock.release()
             self._stats = LockStats(
                 total_acquisitions=self._stats.total_acquisitions,
                 total_wait_time_sec=self._stats.total_wait_time_sec,
@@ -89,7 +96,7 @@ class InferenceLock:
 
     def is_locked(self) -> bool:
         """Return ``True`` if the lock is currently held."""
-        return self._lock.locked()
+        return self._lock is not None and self._lock.locked()
 
 
 # Process-wide singleton. The scheduler and agent roles should share this.

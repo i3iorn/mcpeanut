@@ -5,7 +5,7 @@ import logging
 from mcpeanut.cli.interactive_shell.commands import CommandResult, CommandState
 from mcpeanut.cli.interactive_shell.ntfy import STOP_TOKEN
 from mcpeanut.cli.interactive_shell.session import InteractiveSession
-from mcpeanut.stop import StopRequested
+from mcpeanut.stop import StopRequested, StopRequest
 
 
 class FakeMcp:
@@ -66,7 +66,8 @@ class FakeAgentRunner:
     def reload_servers(self, configs: list) -> list:
         return self.mcp.load_servers(configs) or []
 
-    def run(self, prompt: str, *, stop=None) -> str:
+    def run(self, prompt: str, *, stop: StopRequest | None = None, use_orchestrator: bool = True) -> str:
+        self.last_use_orchestrator = use_orchestrator
         if self.raise_on_run is not None:
             raise self.raise_on_run
         return f"answer to: {prompt}"
@@ -227,6 +228,39 @@ def run_one_turn(session: InteractiveSession, monkeypatch, prompt: str):
 
     monkeypatch.setattr("builtins.input", fake_input)
     session.run()
+
+
+def test_plain_prompts_are_routed_to_the_orchestrator(monkeypatch):
+    """Regression lock: the session passed `not result.pass_to_agent`
+    as `use_orchestrator`, so ordinary prompts (pass_to_agent=True)
+    skipped orchestration and handled commands requested it."""
+
+    agent = FakeAgentRunner()
+    session = InteractiveSession(
+        agent=agent, commands=FakeCommandHandler(), columns=80, show_banner=False
+    )
+
+    run_one_turn(session, monkeypatch, "summarize the repository")
+
+    assert agent.last_use_orchestrator is True
+
+
+def test_handled_commands_do_not_reach_the_runner(monkeypatch):
+    """A command result that is handled and not passed to the agent
+    must not be routed through the orchestrator either."""
+
+    class HandledCommandHandler:
+        def handle(self, *args, **kwargs):
+            return CommandResult(handled=True, message=["done"])
+
+    agent = FakeAgentRunner()
+    session = InteractiveSession(
+        agent=agent, commands=HandledCommandHandler(), columns=80, show_banner=False
+    )
+
+    run_one_turn(session, monkeypatch, "/help")
+
+    assert not hasattr(agent, "last_use_orchestrator")
 
 
 def test_a_failed_agent_run_is_logged_not_just_shown(monkeypatch, caplog, capsys):

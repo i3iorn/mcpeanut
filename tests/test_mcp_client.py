@@ -53,3 +53,15 @@ def test_close_always_closes_the_transport():
     MCPClient(transport, name="srv").close(verbose=False)
 
     assert transport.closed is True
+
+
+def test_stdio_transport_close_without_start_does_not_raise():
+    """Regression lock: close() logged `self.name`, which never
+    existed on StdioTransport, so it raised AttributeError before
+    the process-is-None guard and leaked subprocesses on shutdown."""
+
+    from mcpeanut.mcp_client.transport import StdioTransport
+
+    transport = StdioTransport(command="definitely-not-a-real-server", args=[], cwd=None)
+
+    transport.close()

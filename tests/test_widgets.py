@@ -46,3 +46,29 @@ def test_tools_widget_strips_ansi_from_name_and_description():
     assert ESC_CLEAR not in rendered
     assert "eviltool" in rendered
     assert "does a thing" in rendered
+
+
+def test_response_renders_thinking_blocks_separately_from_final_output():
+    rendered = output.widgets.response(
+        "<think>step 1: check files\nstep 2: verify</think>\nHere is the final answer.",
+        width=80,
+    )
+
+    assert "Thinking" in rendered
+    assert "MCPeanut" in rendered
+    assert "step 1: check files" in rendered
+    assert "Here is the final answer." in rendered
+    assert "<think>" not in rendered
+    assert "</think>" not in rendered
+    assert rendered.index("Thinking") < rendered.index("MCPeanut")
+
+
+def test_response_handles_thinking_only_without_empty_output_box():
+    rendered = output.widgets.response(
+        "<think>just thinking</think>",
+        width=80,
+    )
+
+    assert "Thinking" in rendered
+    assert "just thinking" in rendered
+    assert "MCPeanut" not in rendered

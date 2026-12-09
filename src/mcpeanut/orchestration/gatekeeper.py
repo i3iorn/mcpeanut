@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import time
+import sys
 from typing import Optional
 
-from .models import Plan, OrchestrationResult, PlanningError
-from .context import RunContext
+from .models import Plan, OrchestrationResult
 from ..config import OrchestrationConfig
 from ..feedback import FileFeedbackSink, FeedbackRecord, Rating
 from ..logging import get_logger
@@ -136,7 +135,9 @@ class Gatekeeper:
             except Exception:
                 pass
 
-        # Interactive blocking prompt
+        # Interactive blocking prompt (only when stdin is a real terminal)
+        if not sys.stdin.isatty():
+            return True
         try:
             response = input(message).strip().lower()
         except (EOFError, KeyboardInterrupt):

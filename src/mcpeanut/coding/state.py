@@ -19,8 +19,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from mcpeanut.validation import DiffValidationResult
 
 from .models import (
     InvestigationFinding,
@@ -28,7 +32,6 @@ from .models import (
     PlanStep,
     TaskRequirements,
     TaskState,
-    TaskStatus,
 )
 
 
@@ -68,6 +71,28 @@ CREATE TABLE IF NOT EXISTS task_findings (
     symbol TEXT NOT NULL,
     detail TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS task_validations (
+    validation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id TEXT NOT NULL,
+    patch_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    path TEXT NOT NULL,
+    matched INTEGER NOT NULL,
+    round_trip_ok INTEGER NOT NULL,
+    actual_diff TEXT NOT NULL,
+    claimed_diff TEXT NOT NULL,
+    message TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS task_version_ids (
+    task_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    version_id TEXT NOT NULL,
+    files TEXT NOT NULL,
+    PRIMARY KEY (task_id, step_id)
+);
 """
 
 
@@ -96,7 +121,7 @@ class TaskStateStore:
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
-        self._conn = sqlite3.connect(self.db_path, timeout=30.0)
+        self._conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.executescript(SCHEMA)
         self._conn.commit()
@@ -146,6 +171,7 @@ class TaskStateStore:
         self._save_steps(task)
         self._save_patches(task)
         self._save_findings(task)
+        self._save_version_ids(task)
         self._conn.commit()
         return task
 
@@ -165,6 +191,7 @@ class TaskStateStore:
         steps = self._load_steps(task_id)
         patches = self._load_patches(task_id)
         findings = self._load_findings(task_id)
+        version_ids = self._load_version_ids(task_id)
 
         return TaskState(
             task_id=row[0],
@@ -177,12 +204,21 @@ class TaskStateStore:
             findings=findings,
             created_at=row[4],
             updated_at=row[5],
+            _version_ids=version_ids,
         )
 
     def get_task(self, task_id: str) -> Optional[TaskState]:
         """Alias of load_task for discoverability."""
 
         return self.load_task(task_id)
+
+    def list_tasks(self) -> list[str]:
+        """List all task ids in the store, newest first."""
+
+        rows = self._conn.execute(
+            "SELECT task_id FROM tasks ORDER BY updated_at DESC"
+        ).fetchall()
+        return [row[0] for row in rows]
 
     # =====================================================
     # Step, patch, finding updates
@@ -241,6 +277,54 @@ class TaskStateStore:
             (task_id, finding.file_path, finding.symbol, finding.detail),
         )
         self._conn.commit()
+
+    def save_validation(self, task_id: str, result: DiffValidationResult) -> None:
+        """Persist one :class:`DiffValidationResult` for a task."""
+
+        self._conn.execute(
+            "INSERT INTO task_validations (task_id, patch_id, step_id, path,"
+            " matched, round_trip_ok, actual_diff, claimed_diff, message,"
+            " created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                task_id,
+                result.patch_id,
+                result.step_id,
+                result.path,
+                int(result.matched),
+                int(result.round_trip_ok),
+                result.actual_diff,
+                result.claimed_diff,
+                result.message,
+                time.time(),
+            ),
+        )
+        self._conn.commit()
+
+    def load_validations(self, task_id: str) -> List[DiffValidationResult]:
+        """Load all persisted validation results for a task, oldest first."""
+        from mcpeanut.validation import DiffValidationResult
+
+        rows = self._conn.execute(
+            "SELECT patch_id, step_id, path, matched, round_trip_ok,"
+            " actual_diff, claimed_diff, message FROM task_validations"
+            " WHERE task_id = ? ORDER BY validation_id",
+            (task_id,),
+        ).fetchall()
+
+        return [
+            DiffValidationResult(
+                patch_id=row[0],
+                step_id=row[1],
+                path=row[2],
+                matched=bool(row[3]),
+                actual_diff=row[5],
+                claimed_diff=row[6],
+                round_trip_ok=bool(row[4]),
+                message=row[7],
+            )
+            for row in rows
+        ]
 
     def close(self) -> None:
         """Close the SQLite connection."""
@@ -314,6 +398,18 @@ class TaskStateStore:
             for row in rows
         ]
 
+    def _load_version_ids(self, task_id: str) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT step_id, version_id, files FROM task_version_ids"
+            " WHERE task_id = ? ORDER BY step_id",
+            (task_id,),
+        ).fetchall()
+
+        return [
+            {"step_id": row[0], "version_id": row[1], "files": _json_list_back(row[2])}
+            for row in rows
+        ]
+
     # =====================================================
     # Private writers
     # =====================================================
@@ -341,3 +437,20 @@ class TaskStateStore:
         )
         for finding in task.findings:
             self.add_finding(task.task_id, finding)
+
+    def _save_version_ids(self, task: TaskState) -> None:
+        self._conn.execute(
+            "DELETE FROM task_version_ids WHERE task_id = ?",
+            (task.task_id,),
+        )
+        for entry in getattr(task, "_version_ids", []):
+            self._conn.execute(
+                "INSERT INTO task_version_ids (task_id, step_id, version_id, files)"
+                " VALUES (?, ?, ?, ?)",
+                (
+                    task.task_id,
+                    entry["step_id"],
+                    entry["version_id"],
+                    _json_list(entry["files"]),
+                ),
+            )

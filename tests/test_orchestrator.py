@@ -86,6 +86,37 @@ def test_full_run_plans_matches_executes_and_synthesizes():
     assert mcp.calls == [("search", {})]
 
 
+def test_direct_resolution_shortcuts_single_tool_prompt():
+    """When the prompt names exactly one tool and quotes its required
+    argument, the direct resolver fires and the planner/tool-matcher
+    stages are never consulted."""
+    from mcpeanut.tools import ToolDefinition
+
+    tool_defs = [
+        ToolDefinition(
+            name="search",
+            description="search the web",
+            input_schema={
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+            },
+        )
+    ]
+    orchestrator, mcp = build_orchestrator(tool_defs=tool_defs)
+    # planner & tool_matcher NOT wired with FakeProvider —
+    # if either is called the test will fail (no queued responses).
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="direct answer")]
+    )
+
+    result = orchestrator.run('search with query "hello world"')
+
+    assert result.success
+    assert result.answer == "direct answer"
+    assert mcp.calls == [("search", {"query": "hello world"})]
+
+
 def test_system_prompt_is_out_of_band_for_every_stage():
     """None of the three stages should leak a system message.
 

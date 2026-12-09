@@ -34,10 +34,10 @@ class TerminalPromptSource:
         try:
             line = input(output.PROMPT)
         except EOFError:
-            print()
+            output.terminal.write()
             return None
         except KeyboardInterrupt:
-            print()
+            output.terminal.write()
             return ""
 
         if "\x1b" in line:
@@ -180,7 +180,11 @@ class InteractiveSession:
                         remote_watcher.start()
 
                     try:
-                        self.last_answer = self.runner.run(prompt, stop=stop)
+                        self.last_answer = self.runner.run(
+                            prompt,
+                            stop=stop,
+                            use_orchestrator=result.pass_to_agent,
+                        )
                     finally:
                         if remote_watcher is not None:
                             remote_watcher.stop()

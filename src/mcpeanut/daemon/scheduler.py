@@ -1,0 +1,59 @@
+"""Periodic scheduler for the mcpeanut background daemon.
+
+Runs re-validation of pending/failed tasks on a configurable interval,
+and triggers watcher-driven disturbance checks when files change.
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Callable, Optional
+
+from mcpeanut.logging import get_logger
+
+_logger = get_logger(__name__)
+
+
+class TaskScheduler:
+    """Runs a callback on a fixed interval on a daemon thread."""
+
+    def __init__(
+        self,
+        *,
+        callback: Callable[[], None],
+        interval: float = 300.0,  # 5 minutes default
+    ) -> None:
+        self.callback = callback
+        self.interval = interval
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._run, name="mcpeanut-scheduler", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            thread, self._thread = self._thread, None
+            thread.join(timeout=2.0)
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.callback()
+            except Exception as exc:  # noqa: BLE001
+                _logger.exception(
+                    "scheduler callback failed",
+                    extra={"event": "scheduler_callback_error", "error": str(exc)},
+                )
+            self._stop.wait(self.interval)

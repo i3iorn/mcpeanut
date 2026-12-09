@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from mcpeanut.providers import ModelSettings, create_provider
-from mcpeanut.tools import ToolExecutor, ToolRegistry
+from mcpeanut.tools import ToolExecutor, ToolRegistry, ToolCall
 from ..config import DEFAULT_PROVIDER, OrchestrationConfig
 from ..logging import get_logger, run_context
 from mcpeanut.mcp_client import MCPServerManager
@@ -16,7 +16,9 @@ from .models import (
     CircuitBreakerTripped,
     OrchestrationResult,
     Plan,
+    PlanStep,
     PlanningError,
+    StepResult,
 )
 from .parallel import run_parallel
 from .planner import Planner
@@ -25,6 +27,7 @@ from .step_executor import StepExecutor
 from .synthesizer import Synthesizer
 from .gatekeeper import Gatekeeper
 from .tool_matcher import ToolMatcher
+from .direct_resolver import resolve_direct  # NEW: single-tool shortcut
 
 
 _logger = get_logger("orchestrator")
@@ -280,6 +283,21 @@ class Orchestrator:
                 run_id=run_id,
             )
 
+        # =========================================================
+        # Direct single-tool resolution (P1 - single-tool shortcut)
+        # =========================================================
+        # If the prompt names exactly one available tool and the
+        # tool's required arguments can be derived from the prompt,
+        # skip the LLM planner entirely and execute that one call.
+        direct_call = resolve_direct(prompt, self.tools.definitions)
+        if direct_call is not None:
+            _logger.info(f"Direct tool resolution: {direct_call.name}")
+            return self._run_direct_call(
+                prompt=prompt,
+                direct_call=direct_call,
+                run_id=run_id,
+            )
+
         try:
             plan = self.planner.plan(
                 prompt,
@@ -343,86 +361,21 @@ class Orchestrator:
                     run_id=run_id,
                 )
 
-        while True:
-            if stop is not None and stop.requested:
-                return self._stopped_result(
-                    plan=plan,
-                    context=context,
-                    replans_used=replans_used,
-                    run_id=run_id,
-                )
-
-            plan_context = RunContext()
-
-            try:
-                self._run_plan_to_completion(
-                    plan,
-                    plan_context,
-                    user_request=prompt,
-                    stop=stop,
-                )
-            except CircuitBreakerTripped as exc:
-                self._merge_results(
-                    target=context,
-                    source=plan_context,
-                    generation=generation,
-                )
-
-                if stop is not None and stop.requested:
-                    return self._stopped_result(
-                        plan=plan,
-                        context=context,
-                        replans_used=replans_used,
-                        run_id=run_id,
-                    )
-
-                output.verbosity(
-                    1,
-                    f"Step '{exc.step.step_id}' failed after "
-                    f"{len(exc.attempts)} attempt(s).",
-                )
-
-                if replans_used >= self.config.max_replans:
-                    return self._replan_budget_exhausted(
-                        plan=plan,
-                        context=context,
-                        exception=exc,
-                        replans_used=replans_used,
-                        run_id=run_id,
-                        logger=logger,
-                    )
-
-                replans_used += 1
-
-                try:
-                    plan = self._replan(
-                        prompt=prompt,
-                        plan=plan,
-                        context=context,
-                        exception=exc,
-                        replans_used=replans_used,
-                        session_context=session_context,
-                        logger=logger,
-                    )
-                except PlanningError as replan_exc:
-                    return self._replanning_failed(
-                        plan=plan,
-                        context=context,
-                        exception=replan_exc,
-                        replans_used=replans_used,
-                        run_id=run_id,
-                        logger=logger,
-                    )
-
-                generation += 1
-                continue
-
-            self._merge_results(
-                target=context,
-                source=plan_context,
+        plan, context, replans_used, generation, failure = (
+            self._execute_plan_loop(
+                prompt=prompt,
+                plan=plan,
+                context=context,
+                replans_used=replans_used,
                 generation=generation,
+                session_context=session_context,
+                run_id=run_id,
+                logger=logger,
+                stop=stop,
             )
-            break
+        )
+        if failure is not None:
+            return failure
 
         output.verbosity(1, "Synthesizing final answer...")
 
@@ -465,8 +418,11 @@ class Orchestrator:
                 "Gatekeeper blocked final answer.",
                 extra={"event": "gatekeeper_blocked_post", "reason": ans_reason},
             )
-            if self.gatekeeper.trigger_replan_loop(
-                reason=ans_reason, user_request=prompt
+            if (
+                replans_used < self.config.max_replans
+                and self.gatekeeper.trigger_replan_loop(
+                    reason=ans_reason, user_request=prompt
+                )
             ):
                 replans_used += 1
                 try:
@@ -476,17 +432,43 @@ class Orchestrator:
                         failure_context=ans_reason,
                         session_context=None,
                     )
-                    # Re-run with revised plan (simplified loop)
-                    return self.run(
-                        prompt=prompt,
-                        session_context=None,
-                        stop=stop,
+                    generation += 1
+                    revised_plan, context, replans_used, generation, failure = (
+                        self._execute_plan_loop(
+                            prompt=prompt,
+                            plan=revised_plan,
+                            context=context,
+                            replans_used=replans_used,
+                            generation=generation,
+                            session_context=session_context,
+                            run_id=run_id,
+                            logger=logger,
+                            stop=stop,
+                        )
                     )
+                    if failure is not None:
+                        return failure
+                    answer = self.synthesizer.synthesize(
+                        prompt,
+                        revised_plan,
+                        context,
+                        generation=generation,
+                    )
+                    result_for_gate = OrchestrationResult(
+                        success=True,
+                        answer=answer,
+                        plan=revised_plan,
+                        step_results=context.all_results(),
+                        replans_used=replans_used,
+                        run_id=run_id,
+                    )
+                    plan = revised_plan
                 except PlanningError:
-                    pass
-            # If user declines or re-plan fails, return blocked result
-            result_for_gate.success = False
-            result_for_gate.answer = f"Gatekeeper blocked final answer: {ans_reason}"
+                    result_for_gate.success = False
+                    result_for_gate.answer = f"Gatekeeper blocked final answer: {ans_reason}"
+            else:
+                result_for_gate.success = False
+                result_for_gate.answer = f"Gatekeeper blocked final answer: {ans_reason}"
 
         output.verbosity(1, "Run completed successfully.")
 
@@ -570,6 +552,127 @@ class Orchestrator:
     # ========================================================
     # Plan execution
     # ========================================================
+
+    def _execute_plan_loop(
+        self,
+        *,
+        prompt: str,
+        plan: Plan,
+        context: RunContext,
+        replans_used: int,
+        generation: int,
+        session_context: str | None,
+        run_id: str,
+        logger,
+        stop: StopRequest | None = None,
+    ) -> tuple[Plan, RunContext, int, int, OrchestrationResult | None]:
+        """Run `plan` to completion, replanning on CircuitBreakerTripped
+        until it succeeds or returns a terminal failure result."""
+
+        while True:
+            if stop is not None and stop.requested:
+                return (
+                    plan,
+                    context,
+                    replans_used,
+                    generation,
+                    self._stopped_result(
+                        plan=plan,
+                        context=context,
+                        replans_used=replans_used,
+                        run_id=run_id,
+                    ),
+                )
+
+            plan_context = RunContext()
+
+            try:
+                self._run_plan_to_completion(
+                    plan,
+                    plan_context,
+                    user_request=prompt,
+                    stop=stop,
+                )
+            except CircuitBreakerTripped as exc:
+                self._merge_results(
+                    target=context,
+                    source=plan_context,
+                    generation=generation,
+                )
+
+                if stop is not None and stop.requested:
+                    return (
+                        plan,
+                        context,
+                        replans_used,
+                        generation,
+                        self._stopped_result(
+                            plan=plan,
+                            context=context,
+                            replans_used=replans_used,
+                            run_id=run_id,
+                        ),
+                    )
+
+                output.verbosity(
+                    1,
+                    f"Step '{exc.step.step_id}' failed after "
+                    f"{len(exc.attempts)} attempt(s).",
+                )
+
+                if replans_used >= self.config.max_replans:
+                    return (
+                        plan,
+                        context,
+                        replans_used,
+                        generation,
+                        self._replan_budget_exhausted(
+                            plan=plan,
+                            context=context,
+                            exception=exc,
+                            replans_used=replans_used,
+                            run_id=run_id,
+                            logger=logger,
+                        ),
+                    )
+
+                replans_used += 1
+
+                try:
+                    plan = self._replan(
+                        prompt=prompt,
+                        plan=plan,
+                        context=context,
+                        exception=exc,
+                        replans_used=replans_used,
+                        session_context=session_context,
+                        logger=logger,
+                    )
+                except PlanningError as replan_exc:
+                    return (
+                        plan,
+                        context,
+                        replans_used,
+                        generation,
+                        self._replanning_failed(
+                            plan=plan,
+                            context=context,
+                            exception=replan_exc,
+                            replans_used=replans_used,
+                            run_id=run_id,
+                            logger=logger,
+                        ),
+                    )
+
+                generation += 1
+                continue
+
+            self._merge_results(
+                target=context,
+                source=plan_context,
+                generation=generation,
+            )
+            return plan, context, replans_used, generation, None
 
     def _run_plan_to_completion(
         self,
@@ -693,6 +796,65 @@ class Orchestrator:
 
             context.record(result)
             del remaining[step.step_id]
+
+    def _run_direct_call(
+        self,
+        *,
+        prompt: str,
+        direct_call: ToolCall,
+        run_id: str,
+    ) -> OrchestrationResult:
+        """Execute a directly-resolved single tool call and synthesize its
+        answer without passing through the planner / tool-matcher stages."""
+
+        result = self.executor.execute(direct_call)
+
+        step = PlanStep(
+            step_id="direct",
+            description=f"Direct tool call: {direct_call.name}",
+            depends_on=(),
+        )
+        step_result = StepResult(
+            step=step,
+            success=not result.is_error,
+            attempts=(),
+            result=result,
+        )
+
+        context = RunContext()
+        context.record(step_result)
+        plan = Plan.from_raw(
+            [{"id": "direct", "description": step.description, "depends_on": []}],
+            max_steps=self.config.max_plan_steps,
+        )
+
+        if result.is_error:
+            output.verbosity(1, f"Direct tool {direct_call.name} failed.")
+            return OrchestrationResult(
+                success=False,
+                answer=f"Direct tool {direct_call.name} failed: {result.error_message or ''}",
+                plan=plan,
+                step_results=(step_result,),
+                replans_used=0,
+                run_id=run_id,
+            )
+
+        answer = self.synthesizer.synthesize(
+            prompt,
+            plan,
+            context,
+            generation=0,
+        )
+
+        output.verbosity(1, "Synthesis completed (direct)")
+        return OrchestrationResult(
+            success=True,
+            answer=answer,
+            plan=plan,
+            step_results=(step_result,),
+            replans_used=0,
+            run_id=run_id,
+        )
 
     # ========================================================
     # Result / run helpers

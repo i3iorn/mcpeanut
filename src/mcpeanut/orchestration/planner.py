@@ -14,7 +14,6 @@ from ..config import OrchestrationConfig
 from .models import Plan, PlanningError
 from ..logging import get_logger
 from mcpeanut.output import output
-from mcpeanut.feedback import ask_feedback
 
 _PLANNER_SYSTEM_PROMPT = """
 You are a planning assistant. Break the user's request into an
@@ -151,12 +150,6 @@ class Planner:
                     system=with_runtime_context(_PLANNER_SYSTEM_PROMPT),
                 )
 
-                ask_feedback(
-                    prompt=messages[-1]["content"] if messages else "",
-                    answer=response.content,
-                    model=self.provider.model,
-                )
-
             except Exception as exc:
 
                 # A request-level failure (dropped connection,
@@ -271,9 +264,23 @@ class Planner:
 
 
 def _parse_json_object(raw_output: str) -> dict:
-    """Parse the planner's raw text as JSON, tolerating code fences."""
+    """Parse the planner's raw text as JSON, tolerating code fences
+    and reasoning-model think tags.
+
+    Some models (e.g. Ollama's reasoning variants) wrap their output
+    in ``<think>...</think>`` blocks. Those are stripped before
+    parsing so the planner doesn't choke on the model's scratchpad.
+    """
 
     text = raw_output.strip()
+
+    # Strip reasoning-model think blocks.
+    while "<think>" in text and "</think>" in text:
+        start = text.index("<think>")
+        end = text.index("</think>") + len("</think>")
+        text = text[:start] + text[end:]
+
+    text = text.strip()
 
     if text.startswith("```"):
 

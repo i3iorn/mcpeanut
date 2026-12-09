@@ -10,9 +10,8 @@ and token-budget friendly on limited hardware.
 
 from __future__ import annotations
 
-from typing import List
 
-from .models import TaskState, PlanStep, InvestigationFinding
+from .models import TaskState, PlanStep
 
 
 def build_task_context(task: TaskState, step: PlanStep) -> str:
@@ -30,7 +29,7 @@ def build_task_context(task: TaskState, step: PlanStep) -> str:
         f"  Workspace: {task.workspace}",
         f"  Status: {task.status}",
         "",
-        f"  Requirements:",
+        "  Requirements:",
         f"    Desired outcome: {task.requirements.desired_outcome}",
         f"    Scope: {task.requirements.scope}",
         f"    Constraints: {', '.join(task.requirements.constraints) if task.requirements.constraints else 'none'}",
@@ -39,7 +38,7 @@ def build_task_context(task: TaskState, step: PlanStep) -> str:
         f"    Exclusions: {', '.join(task.requirements.exclusions) if task.requirements.exclusions else 'none'}",
         f"    Risks: {', '.join(task.requirements.risks) if task.requirements.risks else 'none'}",
         "",
-        f"  Current plan steps:",
+        "  Current plan steps:",
     ]
 
     for step_data in task.steps:

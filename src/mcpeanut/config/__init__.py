@@ -53,6 +53,7 @@ from .servers import (
 )
 from .logging_config import LoggingConfig
 from .orchestration_config import OrchestrationConfig
+from .daemon_config import DaemonConfig
 from .user import (
     USER_OPTIONS,
     get_user_setting,
@@ -95,6 +96,7 @@ __all__ = [
     "load_server_configs",
     "LoggingConfig",
     "OrchestrationConfig",
+    "DaemonConfig",
     "USER_OPTIONS",
     "get_user_setting",
     "load_user_settings",

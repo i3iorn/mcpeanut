@@ -97,7 +97,7 @@ class StdioTransport:
             "StdioTransport.close() started",
             extra={
                 "event": "stdio_transport_close_start",
-                "name": self.name,
+                "command": self.command,
                 "pid": self.process.pid if self.process else None,
             },
         )
@@ -150,7 +150,6 @@ class StdioTransport:
         except Exception:
             pass
 
-        process_ref = self.process
         self.process = None
 
         _logger.info("StdioTransport.close() joining reader thread", extra={"event": "stdio_transport_close_join"})

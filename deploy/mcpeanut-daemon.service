@@ -1,0 +1,16 @@
+[Unit]
+Description=mcpeanut background daemon
+After=network.target
+
+[Service]
+Type=simple
+# Workspace is read from /etc/mcpeanut/daemon.env (MCPEANUT_WORKSPACE).
+EnvironmentFile=-/etc/mcpeanut/daemon.env
+ExecStart=/usr/local/bin/mcpeanut daemon start --foreground --workspace "${MCPEANUT_WORKSPACE:-/srv/mcpeanut}"
+Restart=always
+RestartSec=5
+# The daemon manages its own PID file.
+PIDFile=
+
+[Install]
+WantedBy=multi-user.target

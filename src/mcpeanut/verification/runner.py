@@ -10,6 +10,13 @@ import subprocess
 import time
 from typing import Protocol, runtime_checkable
 
+from mcpeanut.coding.state import TaskStateStore
+from mcpeanut.validation import (
+    DiffValidationCheck,
+    ValidationReport,
+    validate_task,
+)
+from mcpeanut.versioning import VersionStore
 from .models import CheckResult, VerificationCheck
 
 
@@ -80,3 +87,66 @@ class SubprocessCommandRunner:
                 output=str(exc),
                 duration=duration,
             )
+
+
+class ValidationRunner:
+    """A :class:`CommandRunner` that also executes :class:`DiffValidationCheck`.
+
+    Subprocess checks are delegated to an underlying
+    :class:`SubprocessCommandRunner`; :class:`DiffValidationCheck` instances
+    are executed by diffing the task's applied patches against their claimed
+    diffs (via :func:`mcpeanut.validation.validate_task`) instead of running
+    a command.
+    """
+
+    def __init__(
+        self,
+        subprocess_runner: SubprocessCommandRunner,
+        task_store: TaskStateStore,
+        version_store: VersionStore,
+        workspace: str = ".",
+    ) -> None:
+        self._subprocess = subprocess_runner
+        self._task_store = task_store
+        self._version_store = version_store
+        self._workspace = workspace
+
+    def run(self, check: VerificationCheck) -> CheckResult:
+        if isinstance(check, DiffValidationCheck):
+            return self._run_validation(check)
+        return self._subprocess.run(check)
+
+    def _run_validation(self, check: DiffValidationCheck) -> CheckResult:
+        task = self._task_store.load_task(check.task_id)
+        if task is None:
+            return CheckResult(
+                name=check.name,
+                command=list(check.command),
+                working_dir=check.working_dir,
+                passed=False,
+                output=f"task {check.task_id!r} not found",
+                duration=0.0,
+            )
+
+        results = validate_task(
+            task, store=self._version_store, workspace=self._workspace
+        )
+        report = ValidationReport(task_id=task.task_id, results=tuple(results))
+
+        output = report.summary()
+        if not report.all_matched:
+            for result in report.failed_results:
+                output += (
+                    f"\n{result.path}: {result.message}"
+                    f"\n  claimed: {result.claimed_diff!r}"
+                    f"\n  actual:  {result.actual_diff!r}"
+                )
+
+        return CheckResult(
+            name=check.name,
+            command=list(check.command),
+            working_dir=check.working_dir,
+            passed=report.all_matched,
+            output=output,
+            duration=0.0,
+        )

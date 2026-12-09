@@ -6,11 +6,20 @@ from pathlib import Path
 from urlps import parse_url
 
 from .config_command import run_config_command
+from .daemon_command import run_daemon_command
 from .eval_command import run_eval_command
+from .coding_command import build_coding_parser, run_coding_command
+from .validate_command import build_validate_parser, run_validate_command
+from .version_command import run_version_command
+from .watch_command import run_watch_command
+from .task_command import run_task_command
+from .log_command import run_log_command
 from .interactive_shell import interactive_shell
 from .interactive_shell.stop_control import KeyStopWatcher, _resolve_stop_key
 from .parser import build_parser
 from mcpeanut.agent import run_agent
+from mcpeanut.daemon.ipc import default_socket_path, daemon_is_running, send_request
+from mcpeanut.daemon.protocol import DaemonRequest
 from mcpeanut.output import MAX_VERBOSITY, output
 from mcpeanut.providers import available_providers
 from mcpeanut.stop import StopRequest, StopRequested
@@ -53,6 +62,70 @@ def _start_and_get_tools(mcp: MCPServerManager) -> ToolRegistry:
     return ToolRegistry.from_mcp(mcp_tools)
 
 
+# ---------------------------------------------------------------------------
+# IPC routing (background daemon)
+# ---------------------------------------------------------------------------
+
+
+def _route_through_daemon(request: DaemonRequest) -> int:
+    """Send a request to the background daemon and print the response.
+
+    Returns an exit code derived from the daemon's response.
+    """
+    socket_path = default_socket_path()
+    if not daemon_is_running(socket_path):
+        output.error(
+            "Daemon is not running. Start it with: mcpeanut daemon start"
+        )
+        return 2
+
+    response = send_request(request, socket_path)
+    if response.ok:
+        if response.result is not None:
+            output.json(response.result)
+        else:
+            output.info("Daemon acknowledged.")
+        return 0
+    output.error(response.error or "daemon request failed")
+    return 1
+
+
+def _ipc_coding(args) -> int:
+    """Route `mcpeanut coding` through the daemon via IPC."""
+    request = DaemonRequest(
+        cmd="run_task",
+        task_id=None,
+        workspace=getattr(args, "workspace", "."),
+        args={
+            "request": args.request,
+            "workspace": args.workspace,
+            "indexer_db": args.indexer_db,
+            "max_steps": args.max_steps,
+            "max_findings": args.max_findings,
+            "verify": args.verify,
+            "check_syntax": args.check_syntax,
+            "limit": args.limit,
+        },
+    )
+    return _route_through_daemon(request)
+
+
+def _ipc_validate(args) -> int:
+    """Route `mcpeanut validate` through the daemon via IPC."""
+    request = DaemonRequest(
+        cmd="validate_task",
+        task_id=args.task_id,
+        workspace=args.workspace,
+        args={
+            "task_id": args.task_id,
+            "db": args.db,
+            "versions_dir": args.versions_dir,
+            "json": args.json,
+        },
+    )
+    return _route_through_daemon(request)
+
+
 def main() -> int:
 
     argv = sys.argv[1:]
@@ -66,6 +139,33 @@ def main() -> int:
 
     if argv and argv[0] == "eval":
         return run_eval_command(argv[1:])
+
+    if argv and argv[0] == "coding":
+        if daemon_is_running(default_socket_path()):
+            args = build_coding_parser().parse_args(argv[1:])
+            return _ipc_coding(args)
+        return run_coding_command(argv[1:])
+
+    if argv and argv[0] == "validate":
+        if daemon_is_running(default_socket_path()):
+            args = build_validate_parser().parse_args(argv[1:])
+            return _ipc_validate(args)
+        return run_validate_command(argv[1:])
+
+    if argv and argv[0] == "daemon":
+        return run_daemon_command(argv[1:])
+
+    if argv and argv[0] == "watch":
+        return run_watch_command(argv[1:])
+
+    if argv and argv[0] in ("tasks", "task"):
+        return run_task_command(argv[1:])
+
+    if argv and argv[0] == "logs":
+        return run_log_command(argv[1:])
+
+    if argv and argv[0] == "version":
+        return run_version_command(argv[1:])
 
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -173,7 +273,7 @@ def main() -> int:
             )
 
             if args.tools_json is True:
-                print(payload)
+                output.json(tools.to_dicts())
             else:
 
                 try:
@@ -195,22 +295,6 @@ def main() -> int:
 
             return 0
 
-        orchestrator = None
-
-        if args.orchestrate:
-
-            output.verbosity(1, "Orchestration pipeline enabled.")
-
-            orchestrator = Orchestrator(
-                default_model=args.model,
-                mcp=mcp,
-                tools=tools,
-                config=_build_orchestration_config(args, logging_config),
-                provider=args.provider,
-                context_length=args.context_length,
-                max_output_tokens=args.max_output_tokens,
-                training_examples_path=args.training_examples,
-            )
 
         executor = ToolExecutor(
             mcp=mcp,
@@ -221,12 +305,25 @@ def main() -> int:
         # One-shot mode
         # ----------------------------------------------------
 
+        orchestrator = None
+
         if args.prompt:
             stop = StopRequest()
 
             try:
                 with KeyStopWatcher(stop, args.stop_key):
-                    if orchestrator is not None:
+                    if args.orchestrate:
+                        orchestrator = Orchestrator(
+                            default_model=args.model,
+                            mcp=mcp,
+                            tools=tools,
+                            config=_build_orchestration_config(args, logging_config),
+                            provider=args.provider,
+                            context_length=args.context_length,
+                            max_output_tokens=args.max_output_tokens,
+                            training_examples_path=args.training_examples,
+                        )
+                        output.verbosity(1, "Orchestration pipeline enabled.")
                         result = orchestrator.run(args.prompt, stop=stop)
 
                         if result.stopped:
@@ -239,7 +336,7 @@ def main() -> int:
                                     "provider": args.provider,
                                     "stopped": True,
                                 }
-                                print(json.dumps(payload))
+                                output.json(payload)
                             elif result.answer:
                                 output.response(
                                     result.answer,
@@ -272,7 +369,7 @@ def main() -> int:
                         "provider": args.provider,
                         "stopped": True,
                     }
-                    print(json.dumps(payload))
+                    output.json(payload)
 
                 return 130
 
@@ -282,7 +379,7 @@ def main() -> int:
                     "model": args.model,
                     "provider": args.provider,
                 }
-                print(json.dumps(payload))
+                output.json(payload)
             else:
                 output.response(
                     answer,
@@ -294,6 +391,19 @@ def main() -> int:
         # ----------------------------------------------------
         # Interactive mode
         # ----------------------------------------------------
+        # Always use orchestration pipeline for interactive shell.
+        orchestrator = Orchestrator(
+            default_model=args.model,
+            mcp=mcp,
+            tools=tools,
+            config=_build_orchestration_config(args, logging_config),
+            provider=args.provider,
+            context_length=args.context_length,
+            max_output_tokens=args.max_output_tokens,
+            training_examples_path=args.training_examples,
+        )
+        output.verbosity(1, "Orchestration pipeline enabled.")
+
         sink = FileFeedbackSink(Path.cwd() / "feedback.log")
 
         interactive_shell(

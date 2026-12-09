@@ -15,11 +15,9 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import Enum
-from functools import total_ordering
 from typing import Any, Callable, Optional
 
 from mcpeanut.runtime.inference_lock import InferenceLock, INFERENCE_LOCK
-from mcpeanut.runtime.model_profiles import ModelProfile, MODEL_PROFILES, get_profile
 
 
 class InferencePriority(Enum):
@@ -47,11 +45,14 @@ class InferenceRequest:
     priority: InferencePriority = InferencePriority.NORMAL
     timeout: Optional[float] = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    _enqueued_at: float = field(init=False, compare=False)
     _sort_key: tuple = field(init=False, compare=True)
 
     def __post_init__(self) -> None:
+        now = time.monotonic()
+        object.__setattr__(self, "_enqueued_at", now)
         # Negative priority so higher priority sorts first; then FIFO by timestamp
-        object.__setattr__(self, "_sort_key", (-self.priority.value, time.monotonic()))
+        object.__setattr__(self, "_sort_key", (-self.priority.value, now))
 
     def __lt__(self, other: "InferenceRequest") -> bool:
         # PriorityQueue compares objects; delegate to _sort_key so higher
@@ -98,13 +99,12 @@ class InferenceScheduler:
         default_timeout: float = 120.0,
     ) -> None:
         self._lock = lock or INFERENCE_LOCK
-        self._queue: asyncio.PriorityQueue[InferenceRequest] = (
-            asyncio.PriorityQueue()
-        )
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._queue: Optional[asyncio.PriorityQueue[InferenceRequest]] = None
         self._worker_task: Optional[asyncio.Task] = None
         self._results: list[InferenceResult] = []
         self._default_timeout = default_timeout
-        self._shutdown = asyncio.Event()
+        self._shutdown: Optional[asyncio.Event] = None
         self._stats = {
             "submitted": 0,
             "completed": 0,
@@ -114,11 +114,21 @@ class InferenceScheduler:
             "total_exec_time_sec": 0.0,
         }
 
+    def _ensure_loop_primitives(self) -> tuple[asyncio.PriorityQueue[InferenceRequest], asyncio.Event]:
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop or self._queue is None or self._shutdown is None:
+            self._loop = loop
+            self._queue = asyncio.PriorityQueue()
+            self._shutdown = asyncio.Event()
+            self._worker_task = None
+        return self._queue, self._shutdown
+
     async def start(self) -> None:
         """Start the background worker that drains the queue."""
+        _, shutdown = self._ensure_loop_primitives()
         if self._worker_task is not None and not self._worker_task.done():
             return
-        self._shutdown.clear()
+        shutdown.clear()
         self._worker_task = asyncio.create_task(self._run_worker())
 
     async def stop(self, *, drain: bool = True) -> None:
@@ -128,7 +138,8 @@ class InferenceScheduler:
             drain: If True, wait for queued requests to complete. If False,
                 cancel the worker immediately (queued requests are dropped).
         """
-        self._shutdown.set()
+        if self._shutdown is not None:
+            self._shutdown.set()
         if self._worker_task is not None:
             if not drain:
                 self._worker_task.cancel()
@@ -154,7 +165,8 @@ class InferenceScheduler:
         Returns:
             The InferenceResult if ``wait`` is True, otherwise None.
         """
-        await self._queue.put(request)
+        queue, shutdown = self._ensure_loop_primitives()
+        await queue.put(request)
         self._stats["submitted"] += 1
         # Auto-start the worker on first submit for convenience.
         if not self._worker_task or self._worker_task.done():
@@ -166,7 +178,7 @@ class InferenceScheduler:
         # Poll for our result (simple but works for Phase 1).
         # Future: add a future per request for direct await.
         while True:
-            if self._shutdown.is_set():
+            if shutdown.is_set():
                 raise RuntimeError("Scheduler shutdown")
             for res in self._results:
                 if res.request is request:
@@ -199,20 +211,20 @@ class InferenceScheduler:
             self._stats["failed"] += 1
             if isinstance(result.error, asyncio.TimeoutError):
                 self._stats["timed_out"] += 1
-        self._stats["total_queue_time_sec"] += (
-            result.started_at - time.monotonic()
-            + result.duration_sec
+        self._stats["total_queue_time_sec"] += max(
+            0.0, result.started_at - result.request._enqueued_at
         )
         self._stats["total_exec_time_sec"] += result.duration_sec
 
     async def _run_worker(self) -> None:
         """Background worker: dequeue requests and execute them."""
-        while not self._shutdown.is_set():
+        queue, shutdown = self._ensure_loop_primitives()
+        while not shutdown.is_set():
             try:
                 # Wait for a request with a short timeout to check shutdown
                 try:
                     request = await asyncio.wait_for(
-                        self._queue.get(), timeout=0.5
+                        queue.get(), timeout=0.5
                     )
                 except asyncio.TimeoutError:
                     continue
@@ -245,7 +257,7 @@ class InferenceScheduler:
                         completed_at=time.monotonic(),
                     )
                 self._record_result(result)
-                self._queue.task_done()
+                queue.task_done()
             except asyncio.CancelledError:
                 break
             except Exception:
@@ -256,7 +268,7 @@ class InferenceScheduler:
         """Return current scheduler statistics."""
         return {
             **self._stats,
-            "queue_size": self._queue.qsize(),
+            "queue_size": self._queue.qsize() if self._queue is not None else 0,
             "worker_alive": self._worker_task is not None
             and not self._worker_task.done(),
         }

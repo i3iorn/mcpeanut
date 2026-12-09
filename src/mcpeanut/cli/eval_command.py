@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 
 from mcpeanut.providers import ModelSettings, available_providers, create_provider
 from ..config import (
@@ -12,6 +11,7 @@ from ..config import (
 from mcpeanut.evaluation import EvalDatasetError, load_eval_cases, run_eval
 from mcpeanut.logging import get_logger
 from mcpeanut.orchestration import tool_matcher_system_prompt
+from mcpeanut.output import output
 
 _logger = get_logger("cli.eval_command")
 
@@ -146,7 +146,7 @@ def run_eval_command(argv: list[str]) -> int:
         return 2
 
     if not cases:
-        print(
+        output.info(
             f"No usable eval cases in '{args.dataset}'. Capture some "
             "with: mcpeanut --orchestrate --training-examples "
             f"{args.dataset} '<prompt>'"
@@ -172,7 +172,7 @@ def run_eval_command(argv: list[str]) -> int:
     )
 
     if args.as_json:
-        print(json.dumps({**report.to_dict(), "skipped_rows": len(skipped)}))
+        output.json({**report.to_dict(), "skipped_rows": len(skipped)})
         return 0
 
     if args.output_jsonl:
@@ -186,7 +186,7 @@ def run_eval_command(argv: list[str]) -> int:
                 "exact_match": outcome.exact_match,
                 "error": outcome.error,
             }
-            print(json.dumps(line))
+            output.json(line)
         return 0
 
     _print_report(report, skipped=skipped, show_failures=args.show_failures)
@@ -209,35 +209,35 @@ def _default_tool_matcher_model() -> str:
 
 def _print_report(report, *, skipped, show_failures: int) -> None:
 
-    print(f"\nModel:  {report.model}")
-    print(f"Cases:  {report.total}")
+    output.info(f"\nModel:  {report.model}")
+    output.info(f"Cases:  {report.total}")
 
     if skipped:
-        print(f"Skipped rows: {len(skipped)} (unparsable)")
+        output.info(f"Skipped rows: {len(skipped)} (unparsable)")
 
-    print(
+    output.info(
         f"\n  tool accuracy   {report.tool_accuracy:6.1%}  "
         f"({report.tool_correct}/{report.total} chose the right tool)"
     )
-    print(
+    output.info(
         f"  exact match     {report.exact_match_accuracy:6.1%}  "
         f"({report.exact_matches}/{report.total} right tool and arguments)"
     )
 
     if report.errors:
-        print(f"  provider errors {report.errors}")
+        output.info(f"  provider errors {report.errors}")
 
     failures = report.failures()
 
     if failures and show_failures > 0:
 
-        print(f"\nFailures ({len(failures)}):")
+        output.info(f"\nFailures ({len(failures)}):")
 
         for outcome in failures[:show_failures]:
-            print(f"  - {outcome.case.label}")
-            print(f"      {outcome.describe_failure()}")
+            output.info(f"  - {outcome.case.label}")
+            output.info(f"      {outcome.describe_failure()}")
 
         if len(failures) > show_failures:
-            print(f"  ... and {len(failures) - show_failures} more")
+            output.info(f"  ... and {len(failures) - show_failures} more")
 
-    print()
+    output.info()

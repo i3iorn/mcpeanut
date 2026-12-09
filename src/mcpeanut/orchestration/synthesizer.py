@@ -5,7 +5,6 @@ from mcpeanut.providers import ProviderClient
 from mcpeanut.runtime_context import with_runtime_context
 from ..logging import get_logger
 from mcpeanut.output import output
-from mcpeanut.feedback import ask_feedback
 from .context import RunContext
 from .models import Plan
 import json
@@ -152,12 +151,6 @@ class Synthesizer:
                 messages=messages,
                 tools=(),
                 system=with_runtime_context(_SYNTHESIZER_SYSTEM_PROMPT),
-            )
-
-            ask_feedback(
-                prompt=prompt,
-                answer=response.content,
-                model=self.provider.model,
             )
 
             output.verbosity(3,

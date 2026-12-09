@@ -1,5 +1,10 @@
+from __future__ import annotations
+
+import os
+
 from mcpeanut.agent import Agent
 from mcpeanut.config import ServerConfig
+from mcpeanut.feedback import ask_feedback
 from mcpeanut.logging import get_logger
 from mcpeanut.mcp_client import MCPServerManager
 from mcpeanut.orchestration import Orchestrator
@@ -8,6 +13,22 @@ from mcpeanut.stop import StopRequest, StopRequested
 from mcpeanut.tools import ToolRegistry
 
 _logger = get_logger("interactive_shell.agent_runner")
+
+# The `pipeline` package is still a scaffold: its agents are
+# placeholders that emit "[planning] ..." text rather than doing real
+# work. Loading it from ./config/agents by default silently shadowed
+# the orchestrator in any checkout that happened to have that
+# directory, so it is opt-in until the agents are implemented.
+_AGENT_PIPELINE_ENV_VAR = "MCPEANUT_AGENT_PIPELINE"
+
+
+def _agent_pipeline_enabled() -> bool:
+    return os.environ.get(_AGENT_PIPELINE_ENV_VAR, "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
 
 
 class AgentRunner:
@@ -26,12 +47,21 @@ class AgentRunner:
         self.max_output_tokens = max_output_tokens
         self.orchestrator = orchestrator
         self.pipeline = Pipeline()
-        try:
-            agent_configs = load_agents()
-            for cfg_agent in agent_configs:
-                self.pipeline.add(cfg_agent)
-        except Exception:
-            pass
+        if _agent_pipeline_enabled():
+            _logger.warning(
+                "Experimental agent pipeline enabled via %s; "
+                "its agents are placeholders and do not call a model.",
+                _AGENT_PIPELINE_ENV_VAR,
+                extra={"event": "agent_pipeline_enabled"},
+            )
+            try:
+                for cfg_agent in load_agents():
+                    self.pipeline.add(cfg_agent)
+            except Exception:
+                _logger.exception(
+                    "Failed to load the experimental agent pipeline.",
+                    extra={"event": "agent_pipeline_load_failed"},
+                )
         self.agent = agent
 
         # The orchestrator has no persistent Conversation the way
@@ -117,14 +147,20 @@ class AgentRunner:
             },
         )
 
-    def run(self, prompt: str, *, stop: StopRequest | None = None) -> str:
-        if self.pipeline.agents:
+    def run(
+        self,
+        prompt: str,
+        *,
+        stop: StopRequest | None = None,
+        use_orchestrator: bool = True,
+    ) -> str:
+        if use_orchestrator and self.pipeline.agents:
             state = PipelineState(prompt=prompt)
             result_state = self.pipeline.run(state)
             answer = result_state.output or ""
             self._turn_history.append((prompt, answer))
             return answer
-        if self.orchestrator is not None:
+        if use_orchestrator and self.orchestrator is not None:
             result = self.orchestrator.run(
                 prompt,
                 session_context=self._render_session_context(),
@@ -143,7 +179,15 @@ class AgentRunner:
             answer = result.answer
             self._turn_history.append((prompt, answer))
             return answer
-        return self.agent.run(prompt, stop=stop)
+        # Plain agent loop: used for casual/conversational prompts and
+        # whenever the orchestrator is disabled or bypassed.
+        answer = self.agent.run(prompt, stop=stop)
+        ask_feedback(
+            prompt=prompt,
+            answer=answer,
+            model=self.agent.get_model_name(),
+        )
+        return answer
 
     def _render_session_context(self) -> str | None:
         """Summarize prior turns for the planner.

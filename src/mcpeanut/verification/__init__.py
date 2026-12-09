@@ -10,7 +10,7 @@ from .models import (
     VerificationTimeout,
     TaskReview,
 )
-from .runner import CommandRunner, SubprocessCommandRunner
+from .runner import CommandRunner, SubprocessCommandRunner, ValidationRunner
 from .engine import VerificationEngine
 
 __all__ = [
@@ -24,5 +24,6 @@ __all__ = [
     "TaskReview",
     "CommandRunner",
     "SubprocessCommandRunner",
+    "ValidationRunner",
     "VerificationEngine",
 ]

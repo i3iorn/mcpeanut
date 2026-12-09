@@ -145,7 +145,6 @@ def test_orchestrated_run_passes_prior_turns_as_session_context():
 
 
 def test_session_context_drops_oldest_turns_once_it_exceeds_the_budget():
-
     orchestrator = FakeOrchestrator(context_max_chars=200)
     runner = build_runner(orchestrator=orchestrator)
 
@@ -157,3 +156,42 @@ def test_session_context_drops_oldest_turns_once_it_exceeds_the_budget():
     assert last_context is not None
     assert len(last_context) <= 200
     assert "prompt number 0" not in last_context
+
+
+def _write_agent_config(tmp_path):
+    config_dir = tmp_path / "config" / "agents"
+    config_dir.mkdir(parents=True)
+    (config_dir / "planner.yaml").write_text(
+        "name: planner\nagent: planner\n",
+        encoding="utf-8",
+    )
+
+
+def test_agent_pipeline_is_opt_in(monkeypatch, tmp_path):
+    """A checkout with ./config/agents must not silently replace the
+    orchestrator with the placeholder pipeline."""
+
+    _write_agent_config(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MCPEANUT_AGENT_PIPELINE", raising=False)
+
+    orchestrator = FakeOrchestrator()
+    runner = build_runner(orchestrator=orchestrator)
+
+    assert runner.pipeline.agents == []
+    assert runner.run("hello") == "answer to: hello"
+    assert orchestrator.calls == [("hello", None)]
+
+
+def test_agent_pipeline_can_be_enabled_explicitly(monkeypatch, tmp_path):
+    """Setting the opt-in variable loads the scaffold without a
+    silent failure if its files are malformed."""
+
+    _write_agent_config(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MCPEANUT_AGENT_PIPELINE", "1")
+
+    runner = build_runner()
+
+    assert runner.pipeline.agents
+    assert runner.run("hello").startswith("[planning]")

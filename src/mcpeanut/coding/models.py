@@ -13,8 +13,7 @@ may carry hidden state or implicit invariants.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List
 
 
 # ============================================================
@@ -29,6 +28,7 @@ class TaskStatus:
     rather than magic strings duplicated across modules.
     """
 
+    CREATED = "created"
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
@@ -242,6 +242,7 @@ class TaskState:
     findings: List[InvestigationFinding] = field(default_factory=list)
     created_at: float = 0.0
     updated_at: float = 0.0
+    _version_ids: List[dict] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:
         validate_patch_records(self.patches)

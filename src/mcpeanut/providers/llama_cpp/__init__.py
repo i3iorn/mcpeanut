@@ -1,31 +1,31 @@
 from __future__ import annotations
 
+import json
 import os
-from typing import Sequence, Any, Optional, Literal, Union
 from dataclasses import dataclass
+from typing import Any, Optional, Sequence
 
 from llama_cpp.llama import Llama
 from llama_cpp.llama_types import (
-    ChatCompletionMessage,
+    ChatCompletion,
     ChatCompletionFunction,
     ChatCompletionFunctionCall,
-    ChatCompletion,
+    ChatCompletionMessage,
 )
 
 from mcpeanut.messages import (
+    ASSISTANT_ROLE,
     ConversationMessage,
     NeutralToolCall,
-    ASSISTANT_ROLE,
-    USER_ROLE,
     SYSTEM_ROLE,
     TOOL_ROLE,
+    USER_ROLE,
     assistant_message,
-    user_message,
 )
+from mcpeanut.providers import ProviderNotAvailableError
+from mcpeanut.providers.protocols import ProviderClient, ProviderMessage
 from mcpeanut.providers.settings import ModelSettings
 from mcpeanut.tools import ToolDefinition
-from mcpeanut.providers.protocols import ProviderClient, ProviderMessage
-from mcpeanut.providers import ProviderNotAvailableError
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +44,25 @@ class LlamaCppMessage:
     def is_empty(self) -> bool:
         return not (self.content.strip() or self.tool_calls)
 
+    def to_conversation_message(self) -> ConversationMessage:
+        return assistant_message(
+            content=self.content,
+            tool_calls=self.tool_calls,
+        )
+
+
+def _parse_tool_arguments(raw_args: Any) -> dict[str, Any]:
+    if isinstance(raw_args, dict):
+        return raw_args
+    if isinstance(raw_args, str):
+        try:
+            parsed = json.loads(raw_args)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            pass
+    return {}
+
 
 class LlamaCppClient(ProviderClient):
     """Llama.cpp provider implementation."""
@@ -51,17 +70,13 @@ class LlamaCppClient(ProviderClient):
     def __init__(self, config: ModelSettings) -> None:
         self._config = config
 
-        # `model` is treated as a path to a GGUF model file, or a model name that
-        # can be resolved to a path under the repository's models directory.
         model_value = config.model
         model_path = model_value
 
         if not os.path.isabs(model_value) and not os.path.exists(model_value):
-            # Try common locations relative to the config value and cwd.
             candidates = [
                 model_value,
                 os.path.join("models", model_value),
-                os.path.join("C:", os.path.sep, "Users", "micro", "models", model_value),
             ]
             for candidate in candidates:
                 if os.path.isfile(candidate) and candidate.lower().endswith(".gguf"):
@@ -147,22 +162,16 @@ class LlamaCppClient(ProviderClient):
 
     def _prepare_message(
         self, messages: Sequence[ConversationMessage]
-    ) -> Sequence[ChatCompletionMessage]:
+    ) -> list[ChatCompletionMessage]:
         """Convert provider-neutral messages to llama.cpp format."""
         llama_messages: list[ChatCompletionMessage] = []
         for message in messages:
             role = message["role"]
             content = message["content"]
 
-            if role not in (ASSISTANT_ROLE, USER_ROLE, SYSTEM_ROLE):
+            if role not in (ASSISTANT_ROLE, USER_ROLE, SYSTEM_ROLE, TOOL_ROLE):
                 raise ValueError(f"Invalid message role: {role}")
 
-            llama_message: ChatCompletionMessage = {
-                "role": role,
-                "content": content,
-            }
-
-            # Handle tool calls
             tool_calls = message.get("tool_calls", ())
             if tool_calls:
                 llama_messages.append({  # type: ignore[arg-type]
@@ -173,7 +182,10 @@ class LlamaCppClient(ProviderClient):
                     ],
                 })
             else:
-                llama_messages.append(llama_message)
+                llama_messages.append({  # type: ignore[typeddict-item]
+                    "role": role,
+                    "content": content,
+                })
 
         return llama_messages
 
@@ -181,34 +193,34 @@ class LlamaCppClient(ProviderClient):
         """Convert NeutralToolCall to llama.cpp function call format."""
         return ChatCompletionFunctionCall(
             name=tool_call.name,
-            arguments=tool_call.arguments,
+            arguments=json.dumps(tool_call.arguments),
         )
 
-    def _to_conversation_message(
+    def _to_provider_message(
         self, llama_message: ChatCompletion
-    ) -> ConversationMessage:
-        """Convert llama.cpp response to provider-neutral format."""
-        role = llama_message["choices"][0]["message"]["role"]
-        content = llama_message["choices"][0]["message"]["content"]
-        tool_calls = []
+    ) -> LlamaCppMessage:
+        """Convert llama.cpp response to provider-neutral LlamaCppMessage."""
+        choice_msg = llama_message["choices"][0]["message"]
+        content = choice_msg.get("content") or ""
+        tool_calls: list[NeutralToolCall] = []
 
-        # Extract tool calls if present
-        if (
-            "message" in llama_message["choices"][0]
-            and "tool_calls" in llama_message["choices"][0]["message"]
-        ):
-            for tool_call in llama_message["choices"][0]["message"]["tool_calls"]:
-                tool_calls.append(
-                    NeutralToolCall(
-                        id=tool_call["id"],
-                        name=tool_call["name"],
-                        arguments=tool_call["arguments"],
-                    )
+        raw_calls = choice_msg.get("tool_calls") or []
+        for idx, tool_call in enumerate(raw_calls):
+            func = tool_call.get("function") if isinstance(tool_call, dict) else None
+            name = (func or tool_call).get("name", "")
+            raw_args = (func or tool_call).get("arguments", {})
+            tool_calls.append(
+                NeutralToolCall(
+                    id=tool_call.get("id") or f"call_{idx}",
+                    name=name,
+                    arguments=_parse_tool_arguments(raw_args),
                 )
+            )
 
-        return assistant_message(
+        return LlamaCppMessage(
+            role=ASSISTANT_ROLE,
             content=content,
-            tool_calls=tuple(tool_calls) if tool_calls else (),
+            tool_calls=tuple(tool_calls),
         )
 
     def chat(
@@ -219,15 +231,15 @@ class LlamaCppClient(ProviderClient):
         system: str | None = None,
     ) -> ProviderMessage:
         """Send a chat request to llama.cpp and return the model's reply."""
-        # Convert provider-neutral messages to llama.cpp format
         llama_messages = self._prepare_message(messages)
 
-        # Handle system message if provided
-        if system:
-            system_message = user_message(f"### System: {system}")
-            llama_messages = [system_message] + list(llama_messages[1:])
+        if system and system.strip():
+            system_msg: ChatCompletionMessage = {
+                "role": SYSTEM_ROLE,
+                "content": system,
+            }
+            llama_messages = [system_msg] + llama_messages
 
-        # Convert tool definitions to llama.cpp format
         functions: list[ChatCompletionFunction] = []
         if tools:
             for tool in tools:
@@ -235,11 +247,10 @@ class LlamaCppClient(ProviderClient):
                     ChatCompletionFunction(
                         name=tool.name,
                         description=tool.description,
-                        parameters={"type": "object", "properties": tool.input_schema},
+                        parameters=tool.input_schema or {"type": "object", "properties": {}},
                     )
                 )
 
-        # Call llama.cpp
         try:
             response = self._model.create_chat_completion(
                 messages=llama_messages,
@@ -252,19 +263,10 @@ class LlamaCppClient(ProviderClient):
         except Exception as exc:
             raise RuntimeError(f"Llama.cpp chat failed: {exc}") from exc
 
-        # Convert response to provider-neutral format
         if response:
-            return self._to_conversation_message(response)
-        else:
-            # Empty response - return empty message
-            return assistant_message(
-                content="",
-                tool_calls=(),
-            )
+            return self._to_provider_message(response)
+        return LlamaCppMessage(role=ASSISTANT_ROLE, content="", tool_calls=())
 
     def abort_request(self) -> None:
         """Abort any in-flight chat request and reset for the next one."""
-        # Llama.cpp doesn't have a built-in abort mechanism
-        # The model object is stateless, so we just need to ensure we're ready
-        # for the next request. This is a no-op for llama.cpp.
         pass

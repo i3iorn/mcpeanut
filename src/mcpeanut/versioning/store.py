@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -24,6 +25,10 @@ class VersionStore:
 
     def __init__(self, root: str | Path = ".mcpeanut_versions") -> None:
         self.root = Path(root).resolve()
+        # Serialize git operations: concurrent snapshot/restore from
+        # daemon worker and watcher threads would otherwise race on
+        # the internal repo's index lock.
+        self._lock = threading.RLock()
         self._ensure_repo()
 
     def _git_env(self) -> dict[str, str]:
@@ -66,7 +71,29 @@ class VersionStore:
     # Public API
     # ------------------------------------------------------------------
 
-    def save_snapshot(
+    # Public wrappers serialize every git operation (see __init__).
+
+    def save_snapshot(self, file_paths, message, *, project_root="."):
+        with self._lock:
+            return self._save_snapshot(
+                file_paths, message, project_root=project_root
+            )
+
+    def restore_snapshot(self, version_id, file_paths=None, *, project_root="."):
+        with self._lock:
+            return self._restore_snapshot(
+                version_id, file_paths, project_root=project_root
+            )
+
+    def list_snapshots(self):
+        with self._lock:
+            return self._list_snapshots()
+
+    def has_versions(self):
+        with self._lock:
+            return self._has_versions()
+
+    def _save_snapshot(
         self,
         file_paths: list[str],
         message: str,
@@ -114,7 +141,7 @@ class VersionStore:
             capture_output=True,
             text=True,
         )
-        if not status.stdout.strip() and self.has_versions():
+        if not status.stdout.strip() and self._has_versions():
             hash_result = subprocess.run(
                 ["git", "rev-parse", "HEAD"],
                 env=self._git_env(),
@@ -151,7 +178,7 @@ class VersionStore:
         )
         return hash_result.stdout.strip()
 
-    def restore_snapshot(
+    def _restore_snapshot(
         self,
         version_id: str,
         file_paths: Optional[list[str]] = None,
@@ -210,7 +237,7 @@ class VersionStore:
                 else:
                     dst.unlink(missing_ok=True)
 
-    def list_snapshots(self) -> list[dict]:
+    def _list_snapshots(self) -> list[dict]:
         """List all versions, newest first."""
         result = subprocess.run(
             [
@@ -241,7 +268,7 @@ class VersionStore:
                 )
         return snapshots
 
-    def has_versions(self) -> bool:
+    def _has_versions(self) -> bool:
         """True if at least one snapshot exists."""
         result = subprocess.run(
             ["git", "rev-parse", "--verify", "HEAD"],

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import List, Optional, TYPE_CHECKING
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS tasks (
     request TEXT NOT NULL,
     workspace TEXT NOT NULL,
     status TEXT NOT NULL,
+    requirements TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
@@ -109,8 +111,51 @@ def _json_list_back(text: str) -> List:
     return list(value)
 
 
+_REQUIREMENT_FIELDS = (
+    "desired_outcome",
+    "scope",
+    "constraints",
+    "acceptance_criteria",
+    "relevant_files",
+    "exclusions",
+    "risks",
+)
+
+
+def _requirements_to_json(requirements: TaskRequirements) -> str:
+    return json.dumps({f: getattr(requirements, f) for f in _REQUIREMENT_FIELDS})
+
+
+def _requirements_from_json(text: str, request: str) -> TaskRequirements:
+    """Rebuild stored requirements, falling back to re-extraction.
+
+    Rows written before requirements were persisted have an empty
+    column; for those (and unreadable JSON) we re-derive from the
+    request text, matching the historical load behaviour.
+    """
+    if text:
+        try:
+            data = json.loads(text)
+        except (TypeError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            return TaskRequirements(
+                **{f: data.get(f, "" if f in ("desired_outcome", "scope") else [])
+                   for f in _REQUIREMENT_FIELDS}
+            )
+    from .requirements import extract_requirements
+
+    return extract_requirements(request)
+
+
 class TaskStateStore:
     """SQLite-backed persistence for coding task state.
+
+    Thread-safe: a single connection serialized behind an
+    :class:`threading.RLock` (Phase D). The daemon serves IPC on
+    handler threads while worker threads run tasks; every public
+    method takes the lock, and multi-statement writes
+    (:meth:`save_task`) commit once or roll back entirely.
 
     Usage::
 
@@ -121,91 +166,129 @@ class TaskStateStore:
 
     def __init__(self, db_path: str | Path) -> None:
         self.db_path = Path(db_path)
+        self._lock = threading.RLock()
         self._conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.executescript(SCHEMA)
+        self._migrate()
         self._conn.commit()
+
+    def _migrate(self) -> None:
+        """Add columns missing from databases created by older versions."""
+        columns = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(tasks)")
+        }
+        if columns and "requirements" not in columns:
+            self._conn.execute(
+                "ALTER TABLE tasks ADD COLUMN requirements TEXT NOT NULL DEFAULT ''"
+            )
 
     # =====================================================
     # Task lifecycle
     # =====================================================
 
     def create_task(self, task: TaskState) -> TaskState:
-        """Create and persist a new task."""
+        """Create and persist a new task, including steps/patches/findings.
 
-        self._conn.execute(
-            "INSERT INTO tasks (task_id, request, workspace, status,"
-            " created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                task.task_id,
-                task.request,
-                task.workspace,
-                task.status,
-                task.created_at,
-                task.updated_at,
-            ),
-        )
-        self._conn.commit()
+        Atomic (one transaction, like :meth:`save_task`); raises
+        ``sqlite3.IntegrityError`` if the task id already exists.
+        """
+        with self._lock:
+            try:
+                self._conn.execute(
+                    "INSERT INTO tasks (task_id, request, workspace, status,"
+                    " requirements, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        task.task_id,
+                        task.request,
+                        task.workspace,
+                        task.status,
+                        _requirements_to_json(task.requirements),
+                        task.created_at,
+                        task.updated_at,
+                    ),
+                )
+                self._save_steps(task)
+                self._save_patches(task)
+                self._save_findings(task)
+                self._save_version_ids(task)
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
         return task
 
     def save_task(self, task: TaskState) -> TaskState:
-        """Persist an updated task state (steps, patches, findings)."""
+        """Persist an updated task state (steps, patches, findings).
 
-        self._conn.execute(
-            "INSERT INTO tasks (task_id, request, workspace, status,"
-            " created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?)"
-            " ON CONFLICT(task_id) DO UPDATE SET"
-            " request=excluded.request, workspace=excluded.workspace,"
-            " status=excluded.status, updated_at=excluded.updated_at",
-            (
-                task.task_id,
-                task.request,
-                task.workspace,
-                task.status,
-                task.created_at,
-                task.updated_at,
-            ),
-        )
-        self._save_steps(task)
-        self._save_patches(task)
-        self._save_findings(task)
-        self._save_version_ids(task)
-        self._conn.commit()
+        Atomic: all upserts run in one transaction under the store
+        lock; any failure rolls the whole save back, so the database
+        never holds a half-written task.
+        """
+        with self._lock:
+            try:
+                self._conn.execute(
+                    "INSERT INTO tasks (task_id, request, workspace, status,"
+                    " requirements, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)"
+                    " ON CONFLICT(task_id) DO UPDATE SET"
+                    " request=excluded.request, workspace=excluded.workspace,"
+                    " status=excluded.status,"
+                    " requirements=excluded.requirements,"
+                    " updated_at=excluded.updated_at",
+                    (
+                        task.task_id,
+                        task.request,
+                        task.workspace,
+                        task.status,
+                        _requirements_to_json(task.requirements),
+                        task.created_at,
+                        task.updated_at,
+                    ),
+                )
+                self._save_steps(task)
+                self._save_patches(task)
+                self._save_findings(task)
+                self._save_version_ids(task)
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
         return task
 
     def load_task(self, task_id: str) -> Optional[TaskState]:
         """Load a task by id, or None if it does not exist."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT task_id, request, workspace, status,"
+                " requirements, created_at, updated_at FROM tasks"
+                " WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
 
-        row = self._conn.execute(
-            "SELECT task_id, request, workspace, status,"
-            " created_at, updated_at FROM tasks WHERE task_id = ?",
-            (task_id,),
-        ).fetchone()
+            if row is None:
+                return None
 
-        if row is None:
-            return None
+            requirements = _requirements_from_json(row[4], row[1])
+            steps = self._load_steps(task_id)
+            patches = self._load_patches(task_id)
+            findings = self._load_findings(task_id)
+            version_ids = self._load_version_ids(task_id)
 
-        requirements = self._load_requirements(row[0])
-        steps = self._load_steps(task_id)
-        patches = self._load_patches(task_id)
-        findings = self._load_findings(task_id)
-        version_ids = self._load_version_ids(task_id)
-
-        return TaskState(
-            task_id=row[0],
-            request=row[1],
-            workspace=row[2],
-            status=row[3],
-            requirements=requirements,
-            steps=steps,
-            patches=patches,
-            findings=findings,
-            created_at=row[4],
-            updated_at=row[5],
-            _version_ids=version_ids,
-        )
+            return TaskState(
+                task_id=row[0],
+                request=row[1],
+                workspace=row[2],
+                status=row[3],
+                requirements=requirements,
+                steps=steps,
+                patches=patches,
+                findings=findings,
+                created_at=row[5],
+                updated_at=row[6],
+                _version_ids=version_ids,
+            )
 
     def get_task(self, task_id: str) -> Optional[TaskState]:
         """Alias of load_task for discoverability."""
@@ -214,19 +297,18 @@ class TaskStateStore:
 
     def list_tasks(self) -> list[str]:
         """List all task ids in the store, newest first."""
-
-        rows = self._conn.execute(
-            "SELECT task_id FROM tasks ORDER BY updated_at DESC"
-        ).fetchall()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT task_id FROM tasks ORDER BY updated_at DESC"
+            ).fetchall()
         return [row[0] for row in rows]
 
     # =====================================================
     # Step, patch, finding updates
     # =====================================================
 
-    def save_step(self, task_id: str, step: PlanStep) -> None:
-        """Persist or update one plan step."""
-
+    def _insert_step(self, task_id: str, step: PlanStep) -> None:
+        """Upsert one plan step without committing (caller owns the txn)."""
         self._conn.execute(
             "INSERT INTO task_steps (task_id, step_id, description,"
             " depends_on, files, success_criteria)"
@@ -245,16 +327,21 @@ class TaskStateStore:
                 _json_list(step.success_criteria),
             ),
         )
-        self._conn.commit()
 
-    def save_patch(self, task_id: str, patch: PatchRecord) -> None:
-        """Persist or update one patch record."""
+    def save_step(self, task_id: str, step: PlanStep) -> None:
+        """Persist or update one plan step."""
+        with self._lock:
+            self._insert_step(task_id, step)
+            self._conn.commit()
 
+    def _insert_patch(self, task_id: str, patch: PatchRecord) -> None:
+        """Upsert one patch record without committing (caller owns the txn)."""
         self._conn.execute(
             "INSERT INTO task_patches (patch_id, task_id, path, diff,"
             " step_id, applied_at)"
             " VALUES (?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(patch_id) DO UPDATE SET"
+            " task_id=excluded.task_id,"
             " path=excluded.path, diff=excluded.diff,"
             " step_id=excluded.step_id, applied_at=excluded.applied_at",
             (
@@ -266,51 +353,61 @@ class TaskStateStore:
                 patch.applied_at,
             ),
         )
-        self._conn.commit()
 
-    def add_finding(self, task_id: str, finding: InvestigationFinding) -> None:
-        """Append one investigation finding."""
+    def save_patch(self, task_id: str, patch: PatchRecord) -> None:
+        """Persist or update one patch record."""
+        with self._lock:
+            self._insert_patch(task_id, patch)
+            self._conn.commit()
 
+    def _insert_finding(self, task_id: str, finding: InvestigationFinding) -> None:
+        """Append one finding without committing (caller owns the txn)."""
         self._conn.execute(
             "INSERT INTO task_findings (task_id, file_path, symbol, detail)"
             " VALUES (?, ?, ?, ?)",
             (task_id, finding.file_path, finding.symbol, finding.detail),
         )
-        self._conn.commit()
+
+    def add_finding(self, task_id: str, finding: InvestigationFinding) -> None:
+        """Append one investigation finding."""
+        with self._lock:
+            self._insert_finding(task_id, finding)
+            self._conn.commit()
 
     def save_validation(self, task_id: str, result: DiffValidationResult) -> None:
         """Persist one :class:`DiffValidationResult` for a task."""
-
-        self._conn.execute(
-            "INSERT INTO task_validations (task_id, patch_id, step_id, path,"
-            " matched, round_trip_ok, actual_diff, claimed_diff, message,"
-            " created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                task_id,
-                result.patch_id,
-                result.step_id,
-                result.path,
-                int(result.matched),
-                int(result.round_trip_ok),
-                result.actual_diff,
-                result.claimed_diff,
-                result.message,
-                time.time(),
-            ),
-        )
-        self._conn.commit()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO task_validations (task_id, patch_id, step_id, path,"
+                " matched, round_trip_ok, actual_diff, claimed_diff, message,"
+                " created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    task_id,
+                    result.patch_id,
+                    result.step_id,
+                    result.path,
+                    int(result.matched),
+                    int(result.round_trip_ok),
+                    result.actual_diff,
+                    result.claimed_diff,
+                    result.message,
+                    time.time(),
+                ),
+            )
+            self._conn.commit()
 
     def load_validations(self, task_id: str) -> List[DiffValidationResult]:
         """Load all persisted validation results for a task, oldest first."""
         from mcpeanut.validation import DiffValidationResult
 
-        rows = self._conn.execute(
-            "SELECT patch_id, step_id, path, matched, round_trip_ok,"
-            " actual_diff, claimed_diff, message FROM task_validations"
-            " WHERE task_id = ? ORDER BY validation_id",
-            (task_id,),
-        ).fetchall()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT patch_id, step_id, path, matched, round_trip_ok,"
+                " actual_diff, claimed_diff, message FROM task_validations"
+                " WHERE task_id = ? ORDER BY validation_id",
+                (task_id,),
+            ).fetchall()
 
         return [
             DiffValidationResult(
@@ -327,28 +424,13 @@ class TaskStateStore:
         ]
 
     def close(self) -> None:
-        """Close the SQLite connection."""
-
-        self._conn.close()
+        """Close the SQLite connection (serialized like every other op)."""
+        with self._lock:
+            self._conn.close()
 
     # =====================================================
     # Loading helpers
     # =====================================================
-
-    def _load_requirements(self, task_id: str) -> TaskRequirements:
-        """Load the stored requirements for a task."""
-
-        row = self._conn.execute(
-            "SELECT request FROM tasks WHERE task_id = ?",
-            (task_id,),
-        ).fetchone()
-
-        if row is None:
-            raise KeyError(f"Task {task_id!r} not found")
-
-        from .requirements import extract_requirements
-
-        return extract_requirements(row[0])
 
     def _load_steps(self, task_id: str) -> List[PlanStep]:
         rows = self._conn.execute(
@@ -420,7 +502,7 @@ class TaskStateStore:
             (task.task_id,),
         )
         for step in task.steps:
-            self.save_step(task.task_id, step)
+            self._insert_step(task.task_id, step)
 
     def _save_patches(self, task: TaskState) -> None:
         self._conn.execute(
@@ -428,7 +510,7 @@ class TaskStateStore:
             (task.task_id,),
         )
         for patch in task.patches:
-            self.save_patch(task.task_id, patch)
+            self._insert_patch(task.task_id, patch)
 
     def _save_findings(self, task: TaskState) -> None:
         self._conn.execute(
@@ -436,7 +518,7 @@ class TaskStateStore:
             (task.task_id,),
         )
         for finding in task.findings:
-            self.add_finding(task.task_id, finding)
+            self._insert_finding(task.task_id, finding)
 
     def _save_version_ids(self, task: TaskState) -> None:
         self._conn.execute(

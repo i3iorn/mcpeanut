@@ -6,7 +6,10 @@ single background agent process that can actually execute coding work (not just
 validate it), with clean async task lifecycle, safe concurrency, and a working
 watcher/scheduler disturbance loop.
 
-**Status:** proposed — ready to implement.
+**Status:** Phases A–F implemented (F: `runtime.reload_config()` +
+`DaemonConfig.load()` + daemon `reload` IPC / `mcpeanut daemon reload`,
+applying watch paths/intervals/ntfy live; socket/db/versionsdir changes
+reported as restart-required).
 
 ---
 

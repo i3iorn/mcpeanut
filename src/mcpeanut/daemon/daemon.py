@@ -15,29 +15,27 @@ import signal
 import sys
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
 from mcpeanut.coding import (
     CodingEngine,
-    NullPatchHandler,
     TaskStateStore,
     TaskStatus,
 )
-from mcpeanut.agent import AgentConfig
+from mcpeanut.daemon import config_apply
 from mcpeanut.daemon.alerts import DEFAULT_NTFY_SERVER, DisturbanceAlerter
+from mcpeanut.daemon.disturbance import DisturbanceService
 from mcpeanut.daemon.ipc import DaemonIPCServer, default_socket_path, send_request
-from mcpeanut.daemon.patch_handler import build_patch_handler
+from mcpeanut.daemon.services import build_services
+from mcpeanut.daemon.task_service import TaskService
 from mcpeanut.daemon.scheduler import TaskScheduler
 from mcpeanut.daemon.watcher import FileWatcher
 from peanut_logging import get_logger
-from peanut_mcp import MCPServerManager
-from peanut_providers import ProviderError
-from mcpeanut.validation import AccuracySuite, validate_task
+from mcpeanut.config import DaemonConfig, reload_config
+from mcpeanut.validation import AccuracySuite
 from mcpeanut.versioning import VersionStore
-from mcpeanut.config import load_server_configs, get_user_setting
-from peanut_tools import ToolExecutor, ToolRegistry
 
 _logger = get_logger(__name__)
 
@@ -112,11 +110,10 @@ class McPeanutDaemon:
         self._task_store: Optional[TaskStateStore] = None
         self._version_store: Optional[VersionStore] = None
         self._accuracy_suite: Optional[AccuracySuite] = None
+        self._disturbance: Optional[DisturbanceService] = None
 
-        # Track in-flight task futures so we can report running status
-        # and clean up on shutdown.
-        self._task_futures: dict[str, Future] = {}
-        self._futures_lock = threading.Lock()
+        # Set in _open_services; handlers delegate to it.
+        self._task_service: Optional[TaskService] = None
 
         # Command dispatch table: cmd string -> handler method
         self._handlers: dict[str, Callable] = {
@@ -130,6 +127,7 @@ class McPeanutDaemon:
             "watch_path": self._handle_watch_path,
             "unwatch_path": self._handle_unwatch_path,
             "watch_status": self._handle_watch_status,
+            "reload": self._handle_reload,
         }
 
     # ------------------------------------------------------------------
@@ -155,12 +153,6 @@ class McPeanutDaemon:
         signal.signal(signal.SIGTERM, self._signal_handler)
         if hasattr(signal, "SIGINT"):
             signal.signal(signal.SIGINT, self._signal_handler)
-
-        # Start the disturbance alerter.
-        self._alerter = DisturbanceAlerter(
-            ntfy_topic=self.ntfy_topic,
-            ntfy_server=self.ntfy_server,
-        )
 
         # Start the filesystem watcher if watch paths are configured.
         if self.watch_paths:
@@ -232,103 +224,35 @@ class McPeanutDaemon:
     # ------------------------------------------------------------------
 
     def _open_services(self) -> None:
-        """Open the persistent stores, coding engine, and worker pool.
-
-        When MCP server config and an LLM provider are available, the
-        engine is wired with :class:`McPeanutPatchHandler` so the daemon
-        can perform real agent-driven file edits.  Otherwise it falls
-        back to :class:`NullPatchHandler` (plan-only mode).
-        """
-        self._task_store = TaskStateStore(self.db_path)
-        self._version_store = VersionStore(self.versions_dir)
-        self._accuracy_suite = AccuracySuite(
-            enable_regression=False,
-            enable_consistency=False,
-        )
-
-        # ----------------------------------------------------------
-        # MCP servers + tool registry + tool executor
-        # ----------------------------------------------------------
-        mcp = MCPServerManager()
-        server_configs: list = []
-        if self.servers_file:
-            server_configs.extend(load_server_configs(self.servers_file))
-        elif self.server:
-            from peanut_mcp import StdioServerConfig
-
-            server_configs.append(
-                StdioServerConfig(
-                    name="local",
-                    command=self.server,
-                    args=self.server_args,
-                    cwd=self.workspace,
-                )
-            )
-        else:
-            persisted = get_user_setting("servers-file")
-            if persisted:
-                try:
-                    server_configs.extend(load_server_configs(persisted))
-                except ValueError:
-                    pass
-        for entry in self.remote_servers or []:
-            name, separator, url = entry.partition("=")
-            if separator and name.strip() and url.strip():
-                from peanut_mcp import RemoteServerConfig
-
-                server_configs.append(
-                    RemoteServerConfig(name=name.strip(), url=url.strip())
-                )
-
-        if server_configs:
-            mcp.load_servers(server_configs)
-            mcp.start()
-            tools = ToolRegistry.from_mcp(mcp.list_tools())
-            tool_executor = ToolExecutor(mcp=mcp, registry=tools)
-            self._mcp = mcp
-        else:
-            tool_executor = None
-
-        # ----------------------------------------------------------
-        # LLM provider + patch handler
-        # ----------------------------------------------------------
-        patch_handler = NullPatchHandler()
-        if self.provider and self.model and tool_executor is not None:
-            try:
-                patch_handler = build_patch_handler(
-                    provider_name=self.provider,
-                    model=self.model,
-                    executor=tool_executor,
-                    version_store=self._version_store,
-                    agent_config=AgentConfig(),
-                )
-                _logger.info(
-                    "agent patch handler active",
-                    extra={
-                        "event": "daemon_agent_handler",
-                        "provider": self.provider,
-                        "model": self.model,
-                    },
-                )
-            except ProviderError as exc:
-                _logger.warning(
-                    "could not build agent patch handler, falling back "
-                    "to NullPatchHandler",
-                    extra={
-                        "event": "daemon_agent_handler_fallback",
-                        "error": str(exc),
-                    },
-                )
-
-        self._engine = CodingEngine(
-            state_store=self._task_store,
-            patch_handler=patch_handler,
-            store=self._version_store,
-            accuracy_suite=self._accuracy_suite,
-        )
-        self._executor = ThreadPoolExecutor(
+        """Build all singletons via daemon.services.build_services."""
+        services = build_services(
+            db_path=self.db_path,
+            versions_dir=self.versions_dir,
+            workspace=self.workspace,
+            servers_file=self.servers_file,
+            server=self.server,
+            server_args=self.server_args,
+            remote_servers=self.remote_servers,
+            provider=self.provider,
+            model=self.model,
             max_workers=self.max_workers,
-            thread_name_prefix="mcpeanut-task",
+            ntfy_topic=self.ntfy_topic,
+            ntfy_server=self.ntfy_server,
+        )
+        self._task_store = services.task_store
+        self._version_store = services.version_store
+        self._accuracy_suite = services.accuracy_suite
+        self._engine = services.engine
+        self._executor = services.executor
+        self._alerter = services.alerter
+        self._disturbance = services.disturbance
+        self._mcp = services.mcp
+        self._task_service = TaskService(
+            task_store=services.task_store,
+            version_store=services.version_store,
+            engine=services.engine,
+            executor=services.executor,
+            default_workspace=self.workspace,
         )
 
     def _recover_incomplete_tasks(self) -> None:
@@ -449,240 +373,34 @@ class McPeanutDaemon:
             "pid": os.getpid(),
         }
 
+    # Task-command handlers delegate to TaskService (daemon.task_service);
+    # until _open_services constructs it they report not-initialized,
+    # matching the pre-extraction behaviour.
+
     def _handle_run_task(self, request) -> dict:
-        args = request.args or {}
-        prompt = args.get("prompt", "")
-        if not prompt:
-            return {"error": "prompt is required"}
-
-        workspace = args.get("workspace", self.workspace)
-
-        if self._task_store is None or self._executor is None:
+        if self._task_service is None:
             return {"error": "daemon services not initialized"}
-
-        import time
-        import uuid
-        from mcpeanut.coding import extract_requirements
-        from mcpeanut.coding.models import TaskState, TaskStatus
-
-        task_id = f"task_{uuid.uuid4().hex[:12]}"
-        now = time.time()
-        requirements = extract_requirements(prompt)
-        task = TaskState(
-            task_id=task_id,
-            request=prompt,
-            workspace=workspace,
-            requirements=requirements,
-            status=TaskStatus.CREATED,
-            created_at=now,
-            updated_at=now,
-        )
-        self._task_store.create_task(task)
-
-        # Submit to the worker pool; returns immediately.
-        future = self._executor.submit(
-            self._run_task_async, task_id, prompt, workspace
-        )
-        with self._futures_lock:
-            self._task_futures[task_id] = future
-
-        return {
-            "task_id": task_id,
-            "status": TaskStatus.CREATED,
-            "workspace": workspace,
-            "created_at": now,
-            "updated_at": now,
-            "patch_count": 0,
-            "finding_count": 0,
-        }
-
-    def _run_task_async(self, task_id: str, prompt: str, workspace: str) -> None:
-        """Worker: run engine.run(task_id) in the pool and track completion."""
-        try:
-            if self._engine is None:
-                return
-            final_state = self._engine.run(task_id)
-            _logger.info(
-                "task completed",
-                extra={
-                    "event": "task_completed",
-                    "task_id": task_id,
-                    "status": final_state.status,
-                },
-            )
-        except Exception as exc:  # noqa: BLE001
-            _logger.exception(
-                "task execution failed",
-                extra={
-                    "event": "task_execution_error",
-                    "task_id": task_id,
-                    "error": str(exc),
-                },
-            )
-            # Mark the task FAILED if it isn't already terminal.
-            if self._task_store is not None:
-                task = self._task_store.load_task(task_id)
-                if task is not None and task.status not in (
-                    TaskStatus.COMPLETED,
-                    TaskStatus.FAILED,
-                ):
-                    task.status = TaskStatus.FAILED
-                    task.updated_at = time.time()
-                    self._task_store.save_task(task)
-        finally:
-            with self._futures_lock:
-                self._task_futures.pop(task_id, None)
+        return self._task_service.handle_run_task(request)
 
     def _handle_validate_task(self, request) -> dict:
-        args = request.args or {}
-        task_id = request.task_id or args.get("task_id")
-        if not task_id:
-            return {"error": "task_id is required"}
-
-        if self._task_store is None or self._version_store is None:
+        if self._task_service is None:
             return {"error": "daemon services not initialized"}
-
-        task = self._task_store.load_task(task_id)
-        if task is None:
-            return {"error": f"task {task_id!r} not found"}
-
-        from mcpeanut.validation import ValidationReport, validate_task
-
-        results = validate_task(
-            task,
-            store=self._version_store,
-            workspace=task.workspace,
-        )
-        report = ValidationReport(
-            task_id=task.task_id, results=tuple(results)
-        )
-
-        return {
-            "task_id": task.task_id,
-            "total": report.total,
-            "matched_count": report.matched_count,
-            "failed_count": report.failed_count,
-            "all_matched": report.all_matched,
-            "summary": report.summary(),
-            "results": [
-                {
-                    "patch_id": r.patch_id,
-                    "step_id": r.step_id,
-                    "path": r.path,
-                    "matched": r.matched,
-                    "round_trip_ok": r.round_trip_ok,
-                    "message": r.message,
-                    "actual_diff": r.actual_diff,
-                    "claimed_diff": r.claimed_diff,
-                }
-                for r in report.results
-            ],
-        }
+        return self._task_service.handle_validate_task(request)
 
     def _handle_task_status(self, request) -> dict:
-        args = request.args or {}
-        task_id = request.task_id or args.get("task_id")
-        if not task_id:
-            return {"error": "task_id is required"}
-
-        if self._task_store is None:
+        if self._task_service is None:
             return {"error": "daemon services not initialized"}
-
-        task = self._task_store.load_task(task_id)
-        if task is None:
-            return {"error": f"task {task_id!r} not found"}
-
-        return {
-            "task_id": task.task_id,
-            "status": task.status,
-            "workspace": task.workspace,
-            "request": task.request,
-            "created_at": task.created_at,
-            "updated_at": task.updated_at,
-            "patch_count": len(task.patches),
-            "finding_count": len(task.findings),
-        }
+        return self._task_service.handle_task_status(request)
 
     def _handle_task_list(self, request) -> dict:
-        if self._task_store is None:
+        if self._task_service is None:
             return {"error": "daemon services not initialized"}
-
-        task_ids = self._task_store.list_tasks()
-        tasks = []
-        for task_id in task_ids:
-            task = self._task_store.load_task(task_id)
-            if task is not None:
-                tasks.append(
-                    {
-                        "task_id": task.task_id,
-                        "status": task.status,
-                        "workspace": task.workspace,
-                        "request": task.request,
-                        "updated_at": task.updated_at,
-                        "patch_count": len(task.patches),
-                        "finding_count": len(task.findings),
-                    }
-                )
-
-        return {"tasks": tasks}
+        return self._task_service.handle_task_list(request)
 
     def _handle_task_get(self, request) -> dict:
-        args = request.args or {}
-        task_id = request.task_id or args.get("task_id")
-        if not task_id:
-            return {"error": "task_id is required"}
-
-        if self._task_store is None:
+        if self._task_service is None:
             return {"error": "daemon services not initialized"}
-
-        task = self._task_store.load_task(task_id)
-        if task is None:
-            return {"error": f"task {task_id!r} not found"}
-
-        return {
-            "task_id": task.task_id,
-            "status": task.status,
-            "workspace": task.workspace,
-            "request": task.request,
-            "created_at": task.created_at,
-            "updated_at": task.updated_at,
-            "steps": [
-                {
-                    "step_id": s.step_id,
-                    "description": s.description,
-                    "files": list(s.files),
-                }
-                for s in task.steps
-            ],
-            "patches": [
-                {
-                    "patch_id": p.patch_id,
-                    "path": p.path,
-                    "step_id": p.step_id,
-                    "applied_at": p.applied_at,
-                }
-                for p in task.patches
-            ],
-            "findings": [
-                {
-                    "file_path": f.file_path,
-                    "symbol": f.symbol,
-                    "detail": f.detail,
-                }
-                for f in task.findings
-            ],
-            "validations": [
-                {
-                    "patch_id": v.patch_id,
-                    "step_id": v.step_id,
-                    "path": v.path,
-                    "matched": v.matched,
-                    "round_trip_ok": v.round_trip_ok,
-                    "message": v.message,
-                }
-                for v in self._task_store.load_validations(task_id)
-            ],
-        }
+        return self._task_service.handle_task_get(request)
 
     def _handle_watch_path(self, request) -> dict:
         args = request.args or {}
@@ -713,102 +431,41 @@ class McPeanutDaemon:
             "scheduler_running": self._scheduler is not None and self._scheduler.running,
         }
 
+    def _handle_reload(self, request) -> dict:
+        """Phase F: re-read mcpeanut.yaml and apply live-safe changes."""
+        reload_config()
+        summary = self.apply_config(DaemonConfig.load())
+        _logger.info(
+            "daemon configuration reloaded",
+            extra={"event": "daemon_config_reload", "applied": summary["applied"]},
+        )
+        return {"status": "reloaded", **summary}
+
+    def apply_config(self, cfg: DaemonConfig) -> dict:
+        """Apply *cfg* in place; implementation in daemon.config_apply."""
+        return config_apply.apply_config(self, cfg)
+
     # ------------------------------------------------------------------
     # Watcher / scheduler callbacks
     # ------------------------------------------------------------------
 
     def _on_file_changed(self, path: str) -> None:
-        """Called by the filesystem watcher when a watched file changes.
-
-        Re-validates any task that has a patch touching the changed file.
-        """
-        _logger.info(
-            "file changed in watched path",
-            extra={"event": "file_changed", "path": path},
-        )
-
-        if self._task_store is None or self._version_store is None:
-            return
-
-        # Find tasks with patches touching this file and re-validate them.
-        # We iterate over all tasks in the store; for each patch whose
-        # path matches the changed file, run validate_task.
-        task_ids = self._list_task_ids()
-        for task_id in task_ids:
-            task = self._task_store.load_task(task_id)
-            if task is None:
-                continue
-            touches = any(
-                patch.path == path for patch in task.patches
-            )
-            if not touches:
-                continue
-
-            results = validate_task(
-                task,
-                store=self._version_store,
-                workspace=task.workspace,
-            )
-            from mcpeanut.validation import ValidationReport
-            report = ValidationReport(
-                task_id=task.task_id, results=tuple(results)
-            )
-
-            if not report.all_matched:
-                for result in report.results:
-                    if not result.matched or not result.round_trip_ok:
-                        self._alerter.report_validation_result(
-                            task_id=task.task_id,
-                            result=result,
-                        )
+        """Watcher callback — delegates to DisturbanceService."""
+        if self._disturbance is not None:
+            self._disturbance.on_file_changed(path)
 
     def _validate_pending_tasks(self) -> None:
-        """Periodically re-validate all pending/failed tasks."""
-        if self._task_store is None or self._version_store is None:
-            return
-
-        task_ids = self._list_task_ids()
-        for task_id in task_ids:
-            task = self._task_store.load_task(task_id)
-            if task is None:
-                continue
-
-            # Only re-validate tasks that are not COMPLETED.
-            if task.status == "COMPLETED":
-                continue
-
-            results = validate_task(
-                task,
-                store=self._version_store,
-                workspace=task.workspace,
+        """Scheduler callback — sweeps stale FAILED/IN_PROGRESS tasks."""
+        if self._disturbance is not None:
+            self._disturbance.sweep(
+                older_than_seconds=self.validation_interval
             )
-            from mcpeanut.validation import ValidationReport
-            report = ValidationReport(
-                task_id=task.task_id, results=tuple(results)
-            )
-
-            if not report.all_matched:
-                for result in report.results:
-                    if not result.matched or not result.round_trip_ok:
-                        self._alerter.report_validation_result(
-                            task_id=task.task_id,
-                            result=result,
-                        )
 
     def _list_task_ids(self) -> list[str]:
-        """List all task IDs in the store."""
+        """List all task IDs in the store (via the public store API)."""
         if self._task_store is None:
             return []
-        # The store doesn't expose a list-all method yet; scan for
-        # task IDs from the patches table.  This is a best-effort
-        # implementation used by the watcher/scheduler.
-        try:
-            rows = self._task_store._conn.execute(
-                "SELECT DISTINCT task_id FROM patches"
-            ).fetchall()
-            return [row[0] for row in rows]
-        except Exception:  # noqa: BLE001
-            return []
+        return self._task_store.list_tasks()
 
     # ------------------------------------------------------------------
     # Path management

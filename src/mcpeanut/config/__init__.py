@@ -45,9 +45,11 @@ from .runtime import (
     MCP_TOOL_CALL_TIMEOUT,
     MIN_COLUMNS,
     SHOW_SPINNER,
+    SHOW_STATUS_BAR,
     STOP_KEY,
     SYSTEM_PROMPT,
     VERBOSITY,
+    reload_config,
 )
 from .servers import load_server_configs
 from .logging_config import load_logging_config
@@ -82,6 +84,7 @@ __all__ = [
     "MIN_COLUMNS",
     "VERBOSITY",
     "SHOW_SPINNER",
+    "SHOW_STATUS_BAR",
     "DEFAULT_MAX_ITERATIONS",
     "DEFAULT_MAX_MESSAGES",
     "SYSTEM_PROMPT",
@@ -90,6 +93,7 @@ __all__ = [
     "STOP_KEY",
     "load_server_configs",
     "load_logging_config",
+    "reload_config",
     "OrchestrationConfig",
     "DaemonConfig",
     "USER_OPTIONS",

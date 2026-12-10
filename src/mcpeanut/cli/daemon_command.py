@@ -4,6 +4,7 @@ Usage::
     mcpeanut daemon start [--workspace PATH] [--db PATH] [--versions-dir PATH]
     mcpeanut daemon stop
     mcpeanut daemon status
+    mcpeanut daemon reload
 """
 
 from __future__ import annotations
@@ -22,8 +23,9 @@ from mcpeanut.config import (
     get_user_setting,
 )
 from mcpeanut.daemon import DEFAULT_PID_FILE, is_daemon_running, run_daemon
-from mcpeanut.daemon.ipc import default_socket_path
-from mcpeanut.output import output
+from mcpeanut.daemon.ipc import default_socket_path, send_request
+from mcpeanut.daemon.protocol import DaemonRequest
+from mcpeanut.console.output import output
 
 
 def build_daemon_parser() -> argparse.ArgumentParser:
@@ -172,6 +174,23 @@ def build_daemon_parser() -> argparse.ArgumentParser:
     )
     status.set_defaults(func=_run_daemon_status)
 
+    # ------------------------------------------------------------------
+    # daemon reload
+    # ------------------------------------------------------------------
+    reload_parser = subparsers.add_parser(
+        "reload",
+        help=(
+            "Re-read mcpeanut.yaml in the running daemon and apply "
+            "live-safe changes (watch paths, intervals, ntfy)."
+        ),
+    )
+    reload_parser.add_argument(
+        "--socket",
+        default=None,
+        help="Path to the daemon IPC socket.",
+    )
+    reload_parser.set_defaults(func=_run_daemon_reload)
+
     return parser
 
 
@@ -228,7 +247,7 @@ def _run_daemon_start(args: argparse.Namespace) -> int:
             validation_interval=validation_interval,
             servers_file=servers_file,
             server=args.server,
-            server_args=args.server_args or [],
+            server_args=args.server_arg or [],
             remote_servers=args.remote or [],
             provider=provider,
             model=model,
@@ -264,8 +283,8 @@ def _run_daemon_start(args: argparse.Namespace) -> int:
         cmd += ["--servers-file", servers_file]
     if args.server:
         cmd += ["--server", args.server]
-    if args.server_args:
-        for a in args.server_args:
+    if args.server_arg:
+        for a in args.server_arg:
             cmd += ["--server-arg", a]
     if args.remote:
         for r in args.remote:
@@ -354,6 +373,30 @@ def _run_daemon_status(args: argparse.Namespace) -> int:
         return 1
     output.info("Daemon is not running.")
     return 1
+
+
+def _run_daemon_reload(args: argparse.Namespace) -> int:
+    socket_path = args.socket or default_socket_path()
+
+    if not is_daemon_running(socket_path):
+        output.error(
+            "Daemon is not running. Start it with: mcpeanut daemon start"
+        )
+        return 2
+
+    response = send_request(DaemonRequest(cmd="reload"), socket_path)
+    if not response.ok:
+        output.error(f"Reload failed: {response.error}")
+        return 1
+
+    result = response.result or {}
+    for change in result.get("applied", []):
+        output.success(f"applied: {change}")
+    for item in result.get("restart_required", []):
+        output.warning(f"requires restart: {item}")
+    if not result.get("applied") and not result.get("restart_required"):
+        output.info("Configuration reloaded (no changes).")
+    return 0
 
 
 # ------------------------------------------------------------------

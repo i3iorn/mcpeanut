@@ -5,13 +5,20 @@ from typing import Any
 from . import _loader
 
 # ============================================================
-# Load mcpeanut.yaml once, at import time
+# Load mcpeanut.yaml (at import, and again on reload_config())
 # ============================================================
 #
 # This module is the single place mcpeanut's own configuration
 # lives — every default below is read from config/mcpeanut.yaml
 # (see that file for the authoritative values and comments).
 # Nothing in this package hardcodes a default a second time.
+#
+# reload_config() re-reads the YAML and updates the section dicts
+# IN PLACE, so modules that imported a section dict object (e.g.
+# daemon_config's _DAEMON_SECTION) observe fresh values. Scalar
+# constants are recomputed in this module's namespace; names
+# already imported elsewhere (`from ... import DEFAULT_MODEL`)
+# keep their import-time values, by Python's import semantics.
 #
 
 _RAW = _loader.load_raw_config()
@@ -30,72 +37,134 @@ _DISPLAY = _loader.section(_RAW, "display")
 _LOGGING_SECTION = _loader.section(_RAW, "logging")
 _DAEMON_SECTION = _loader.section(_RAW, "daemon")
 
+_SECTION_NAMES = {
+    "_LLM": "llm",
+    "_AGENT_LOOP": "agent_loop",
+    "_PIPELINE_SECTION": "pipeline",
+    "_TOOLS_SECTION": "tools",
+    "_INTERACTIVE_SECTION": "interactive",
+    "_DISPLAY": "display",
+    "_LOGGING_SECTION": "logging",
+    "_DAEMON_SECTION": "daemon",
+}
+
+_SUBSECTION_NAMES = {
+    "_LLM_DEFAULT": "default",
+    "_LLM_PLANNER": "planner",
+    "_LLM_TOOL_MATCHER": "tool_matcher",
+    "_LLM_SYNTHESIZER": "synthesizer",
+}
+
 
 def _require(section: dict[str, Any], key: str, section_name: str) -> Any:
     return _loader.require(section, key, section_name=section_name)
 
 
-# ============================================================
-# LLM / runner loop / display / system prompt
-# ============================================================
+def _refresh_section(current: dict[str, Any], new_section: dict[str, Any]) -> None:
+    """Mutate *current* in place so existing importers see fresh values."""
+    current.clear()
+    current.update(new_section)
 
-DEFAULT_PROVIDER: str = _require(_LLM, "provider", "llm")
 
-DEFAULT_MODEL: str = _require(_LLM_DEFAULT, "model", "llm.default")
-DEFAULT_CONTEXT_LENGTH: int = _require(
-    _LLM_DEFAULT, "context_length", "llm.default"
-)
-DEFAULT_MAX_OUTPUT_TOKENS: int = _require(
-    _LLM_DEFAULT, "max_output_tokens", "llm.default"
-)
-DEFAULT_REQUEST_TIMEOUT: float = float(
-    _require(_LLM, "request_timeout", "llm")
-)
+def reload_config() -> dict[str, Any]:
+    """Re-read mcpeanut.yaml and refresh all sections/scalars in place.
 
-_temperature = _require(_LLM, "temperature", "llm")
-if _temperature is not None:
-    DEFAULT_TEMPERATURE: float | None = float(_temperature)
-else:
-    DEFAULT_TEMPERATURE = None
-
-DEFAULT_RETRY_MAX_ATTEMPTS: int = _require(
-    _LLM, "retry_max_attempts", "llm"
-)
-DEFAULT_RETRY_BASE_DELAY: float = float(
-    _require(_LLM, "retry_base_delay", "llm")
-)
-
-CLI_COLUMNS: int = _require(_DISPLAY, "columns", "display")
-MIN_COLUMNS: int = _require(_DISPLAY, "min_columns", "display")
-DEFAULT_MAX_ITERATIONS: int = _require(
-    _AGENT_LOOP, "max_iterations", "agent_loop"
-)
-DEFAULT_MAX_MESSAGES: int = _require(
-    _AGENT_LOOP, "max_messages", "agent_loop"
-)
-VERBOSITY: int = _require(_DISPLAY, "verbosity", "display")
-SHOW_SPINNER: bool = _require(_DISPLAY, "spinner", "display")
-
-_system_prompt_raw = _require(_RAW, "system_prompt", "")
-SYSTEM_PROMPT: str = (_system_prompt_raw or "").strip()
+    Returns the (same-object) raw config dict. Raises whatever the
+    loader raises for a missing/invalid file, leaving current
+    values untouched (the refresh only runs after a successful load).
+    """
+    new_raw = _loader.load_raw_config()
+    _RAW.clear()
+    _RAW.update(new_raw)
+    for global_name, section_name in _SECTION_NAMES.items():
+        _refresh_section(
+            globals()[global_name], _loader.section(_RAW, section_name)
+        )
+    for global_name, section_name in _SUBSECTION_NAMES.items():
+        _refresh_section(
+            globals()[global_name], _loader.section(_LLM, section_name)
+        )
+    _apply_scalars()
+    return _RAW
 
 
 # ============================================================
-# Tool-call execution behavior
+# Scalar defaults derived from the sections above
 # ============================================================
-#
-# Shared by the plain runner loop and the orchestration
-# pipeline: anything that goes through ToolExecutor or talks to
-# an MCP server over stdio.
-#
 
-MCP_TOOL_CALL_TIMEOUT: float = float(
-    _require(_TOOLS_SECTION, "call_timeout", "tools")
+_SCALAR_NAMES = (
+    "DEFAULT_PROVIDER",
+    "DEFAULT_MODEL",
+    "DEFAULT_CONTEXT_LENGTH",
+    "DEFAULT_MAX_OUTPUT_TOKENS",
+    "DEFAULT_REQUEST_TIMEOUT",
+    "DEFAULT_TEMPERATURE",
+    "DEFAULT_RETRY_MAX_ATTEMPTS",
+    "DEFAULT_RETRY_BASE_DELAY",
+    "CLI_COLUMNS",
+    "MIN_COLUMNS",
+    "DEFAULT_MAX_ITERATIONS",
+    "DEFAULT_MAX_MESSAGES",
+    "VERBOSITY",
+    "SHOW_SPINNER",
+    "SYSTEM_PROMPT",
+    "MCP_TOOL_CALL_TIMEOUT",
+    "MAX_TOOL_RESULT_CHARS",
+    "STOP_KEY",
+    "SHOW_STATUS_BAR",
 )
-MAX_TOOL_RESULT_CHARS: int = _require(
-    _TOOLS_SECTION, "max_result_chars", "tools"
-)
-
-STOP_KEY: str = _require(_INTERACTIVE_SECTION, "stop_key", "interactive")
 
 
+def _apply_scalars() -> None:
+    g = globals()
+    g["DEFAULT_PROVIDER"] = _require(_LLM, "provider", "llm")
+
+    g["DEFAULT_MODEL"] = _require(_LLM_DEFAULT, "model", "llm.default")
+    g["DEFAULT_CONTEXT_LENGTH"] = _require(
+        _LLM_DEFAULT, "context_length", "llm.default"
+    )
+    g["DEFAULT_MAX_OUTPUT_TOKENS"] = _require(
+        _LLM_DEFAULT, "max_output_tokens", "llm.default"
+    )
+    g["DEFAULT_REQUEST_TIMEOUT"] = float(_require(_LLM, "request_timeout", "llm"))
+
+    _temperature = _require(_LLM, "temperature", "llm")
+    g["DEFAULT_TEMPERATURE"] = (
+        float(_temperature) if _temperature is not None else None
+    )
+
+    g["DEFAULT_RETRY_MAX_ATTEMPTS"] = _require(_LLM, "retry_max_attempts", "llm")
+    g["DEFAULT_RETRY_BASE_DELAY"] = float(
+        _require(_LLM, "retry_base_delay", "llm")
+    )
+
+    g["CLI_COLUMNS"] = _require(_DISPLAY, "columns", "display")
+    g["MIN_COLUMNS"] = _require(_DISPLAY, "min_columns", "display")
+    g["DEFAULT_MAX_ITERATIONS"] = _require(
+        _AGENT_LOOP, "max_iterations", "agent_loop"
+    )
+    g["DEFAULT_MAX_MESSAGES"] = _require(
+        _AGENT_LOOP, "max_messages", "agent_loop"
+    )
+    g["VERBOSITY"] = _require(_DISPLAY, "verbosity", "display")
+    g["SHOW_SPINNER"] = _require(_DISPLAY, "spinner", "display")
+
+    _system_prompt_raw = _require(_RAW, "system_prompt", "")
+    g["SYSTEM_PROMPT"] = (_system_prompt_raw or "").strip()
+
+    # Tool-call execution behavior, shared by the plain runner loop
+    # and the orchestration pipeline.
+    g["MCP_TOOL_CALL_TIMEOUT"] = float(
+        _require(_TOOLS_SECTION, "call_timeout", "tools")
+    )
+    g["MAX_TOOL_RESULT_CHARS"] = _require(
+        _TOOLS_SECTION, "max_result_chars", "tools"
+    )
+
+    g["STOP_KEY"] = _require(_INTERACTIVE_SECTION, "stop_key", "interactive")
+    g["SHOW_STATUS_BAR"] = _require(
+        _INTERACTIVE_SECTION, "show_status_bar", "interactive"
+    )
+
+
+_apply_scalars()

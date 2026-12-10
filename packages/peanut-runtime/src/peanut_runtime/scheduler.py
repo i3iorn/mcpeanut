@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Callable, Optional
 
-from mcpeanut.runtime.inference_lock import InferenceLock, INFERENCE_LOCK
+from .inference_lock import InferenceLock, INFERENCE_LOCK
 
 
 class InferencePriority(Enum):

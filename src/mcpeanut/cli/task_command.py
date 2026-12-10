@@ -19,7 +19,7 @@ from typing import List, Optional
 
 from mcpeanut.daemon.ipc import default_socket_path, daemon_is_running, send_request
 from mcpeanut.daemon.protocol import DaemonRequest
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 
 
 def build_task_parser() -> argparse.ArgumentParser:

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List
 
 from mcpeanut.coding import TaskStateStore
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 from mcpeanut.validation import ValidationReport, validate_task
 from mcpeanut.versioning import VersionStore
 

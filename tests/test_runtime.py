@@ -9,9 +9,9 @@ import asyncio
 import pytest
 import pytest_asyncio
 
-from mcpeanut.runtime.inference_lock import InferenceLock
-from mcpeanut.runtime.model_profiles import MODEL_PROFILES, get_profile
-from mcpeanut.runtime.scheduler import InferenceRequest, InferencePriority, INFERENCE_SCHEDULER
+from peanut_runtime.inference_lock import InferenceLock
+from peanut_runtime.model_profiles import MODEL_PROFILES, get_profile
+from peanut_runtime.scheduler import InferenceRequest, InferencePriority, INFERENCE_SCHEDULER
 
 
 @pytest_asyncio.fixture(autouse=True)

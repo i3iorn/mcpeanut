@@ -5,7 +5,7 @@ import argparse
 import pytest
 
 from mcpeanut.cli.cli import _apply_output_settings
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 
 
 @pytest.fixture(autouse=True)
@@ -69,11 +69,17 @@ def test_verbosity_actually_gates_messages(capsys):
 
     output.set_verbosity(0)
     output.verbosity(2, "should not appear")
-    assert "should not appear" not in capsys.readouterr().out
+    captured = capsys.readouterr()
+    assert "should not appear" not in captured.out
+    assert "should not appear" not in captured.err
 
     output.set_verbosity(2)
     output.verbosity(2, "should appear")
-    assert "should appear" in capsys.readouterr().out
+    captured = capsys.readouterr()
+    # Verbose diagnostics are status output: they go to stderr like
+    # every other status line, keeping stdout clean for the answer.
+    assert "should appear" in captured.err
+    assert "should appear" not in captured.out
 
 
 def test_an_out_of_range_threshold_warns_and_clamps():

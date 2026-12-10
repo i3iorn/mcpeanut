@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 
 
 def test_verbosity_rejects_a_level_above_the_maximum():

@@ -10,7 +10,7 @@ from ..config import (
     unset_user_setting,
     user_settings_path,
 )
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 
 
 def build_config_parser() -> argparse.ArgumentParser:

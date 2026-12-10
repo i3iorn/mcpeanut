@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import sys
+import threading
 from collections.abc import Iterator, Sequence
 from typing import Any
 from warnings import warn
@@ -74,6 +75,15 @@ class Output:
         self.show_spinner = (
             bool(SHOW_SPINNER) if show_spinner is None else show_spinner
         )
+        # Serializes whole output blocks: verbose/status lines can
+        # be emitted from worker threads (parallel orchestrator
+        # steps), and a multi-line block must not interleave with
+        # another thread's halfway through.
+        self._write_lock = threading.RLock()
+        # The spinner currently animating, if any (set by the
+        # spinner() context manager). Writes pause it so their
+        # lines are not glued onto its carriage-return redraws.
+        self._active_spinner: PresentationSpinner | None = None
 
     @property
     def is_tty(self) -> bool:
@@ -128,20 +138,51 @@ class Output:
     def info(self, message: str) -> None:
         self._write_stderr(styled("ℹ ", fg=CYAN) + message)
 
-    def _write_stderr(self, text: str) -> None:
+    def status_bar(self, line: str) -> None:
+        """One dim line above the prompt; styling applied to the
+        whole pre-truncated plain line so width stays exact."""
+        self._write_stderr(styled(line, dim=True, theme=self.theme))
+
+    @contextlib.contextmanager
+    def _spinner_paused(self) -> Iterator[None]:
+        spinner = self._active_spinner
+        if spinner is None:
+            yield
+            return
+
+        spinner.suspend()
         try:
-            print(text, file=self.terminal.stderr if self.terminal.stderr is not None else sys.stderr)
-        except (OSError, BrokenPipeError):
-            # No usable stderr (background daemon, closed stream):
-            # best-effort only, never crash the daemon over output.
-            pass
+            yield
+        finally:
+            spinner.resume()
+
+    def _write_stderr(self, text: str) -> None:
+        stream = self.terminal.stderr if self.terminal.stderr is not None else sys.stderr
+        with self._write_lock, self._spinner_paused():
+            try:
+                print(text, file=stream)
+            except UnicodeEncodeError:
+                # Console code page (e.g. Windows cp1252) can't encode
+                # every glyph in tool-sourced text: replace, don't crash.
+                try:
+                    encoding = getattr(stream, "encoding", None) or "utf-8"
+                    safe_text = text.encode(encoding, errors="replace").decode(encoding)
+                    print(safe_text, file=stream)
+                except (OSError, BrokenPipeError):
+                    pass
+            except (OSError, BrokenPipeError):
+                # No usable stderr (background daemon, closed stream):
+                # best-effort only, never crash the daemon over output.
+                pass
 
     def _safe_write(self, text: str) -> None:
         """Write to stdout, degrading silently when no stream exists."""
-        try:
-            self.terminal.write(text)
-        except (OSError, BrokenPipeError):
-            pass
+
+        with self._write_lock, self._spinner_paused():
+            try:
+                self.terminal.write(text)
+            except (OSError, BrokenPipeError):
+                pass
 
     # ---------------------------------------------------------------
     # Structured output (new)
@@ -315,6 +356,7 @@ class Output:
         model: str,
         tools: Sequence[Tool],
         width: int | None = None,
+        provider: str | None = None,
         context_length: int | None = None,
         max_output_tokens: int | None = None,
         commands: Sequence[str] = (),
@@ -327,6 +369,7 @@ class Output:
                 model=model,
                 tools=tools,
                 width=width,
+                provider=provider,
                 context_length=context_length,
                 max_output_tokens=max_output_tokens,
                 commands=commands,
@@ -389,7 +432,12 @@ class Output:
             raise TypeError(f"Message must be of type str, not {type(msg)}.")
 
         if lvl <= self._verbosity:
-            print(str("v" * lvl).rjust(6) + " " + msg)
+            rendered = self.widgets.verbose(
+                msg,
+                level=lvl,
+                width=self.terminal.width(),
+            )
+            self._write_stderr(styled(rendered, dim=True, theme=self.theme))
 
     @contextlib.contextmanager
     def spinner(
@@ -409,12 +457,15 @@ class Output:
 
         spinner = PresentationSpinner(message)
 
+        previous = self._active_spinner
+        self._active_spinner = spinner
         spinner.start()
 
         try:
             yield spinner
         finally:
             spinner.stop()
+            self._active_spinner = previous
 
 
 # ============================================================

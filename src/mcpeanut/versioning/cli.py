@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 from mcpeanut.versioning import VersionStore
 
 

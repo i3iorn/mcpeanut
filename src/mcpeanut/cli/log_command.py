@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 
 DEFAULT_LOG_FILE = Path("logs/mcpeanut.jsonl")
 

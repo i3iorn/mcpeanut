@@ -11,7 +11,7 @@ from ..config import (
 from mcpeanut.evaluation import EvalDatasetError, load_eval_cases, run_eval
 from peanut_logging import get_logger
 from mcpeanut.orchestration import tool_matcher_system_prompt
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 
 _logger = get_logger("cli.eval_command")
 

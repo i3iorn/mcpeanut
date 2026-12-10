@@ -21,7 +21,7 @@ from mcpeanut.coding import (
 from mcpeanut.coding.error_guards import check_python_syntax
 from mcpeanut.coding.models import TaskStatus
 from peanut_logging import get_logger
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 from peanut_repository import RepositoryIndexer
 from mcpeanut.validation import DiffValidationCheck
 from mcpeanut.verification import (

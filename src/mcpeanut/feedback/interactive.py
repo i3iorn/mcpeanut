@@ -4,7 +4,7 @@ import datetime
 import os
 from pathlib import Path
 
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 from .record import FeedbackRecord, Rating, FeedbackTag
 from .file_sink import FileFeedbackSink
 

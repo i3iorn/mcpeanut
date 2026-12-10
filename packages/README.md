@@ -14,6 +14,8 @@ peanut-presentation  terminal widgets/formatters (Pygments, wcwidth)
 peanut-repository    SQLite FTS5 code indexer (no dependencies)
 peanut-hooks         hook/listener engine          -> peanut-logging
 peanut-mcp           MCP client stdio/tcp/http       -> peanut-logging
+peanut-runtime       async inference scheduler/lock  (no dependencies)
+peanut-pipeline      agent pipeline scaffold         (PyYAML)
 peanut-tools         ToolRegistry/ToolExecutor       -> core, logging, mcp
 peanut-providers     Ollama / llama.cpp adapters     -> core, logging
 mcpeanut (app)       cli, daemon, coding, orchestration, agent, config
@@ -33,11 +35,16 @@ mcpeanut (app)       cli, daemon, coding, orchestration, agent, config
 ## Develop
 
 ```powershell
-uv sync                      # workspace env (or:)
-pip install -e packages/peanut-core -e packages/peanut-logging `
-            -e packages/peanut-presentation -e packages/peanut-repository `
-            -e packages/peanut-hooks -e packages/peanut-mcp `
-            -e packages/peanut-tools -e packages/peanut-providers -e .
+uv sync                      # recommended: workspace-aware
+```
+
+Plain pip cannot resolve the unpublished `peanut-*` names from
+PyPI, so `pip install -e .` alone fails by design. Install the
+whole workspace in one command instead (pip resolves the local
+directories against each other):
+
+```bash
+pip install -e packages/peanut-core -e packages/peanut-logging -e packages/peanut-presentation -e packages/peanut-repository -e packages/peanut-hooks -e packages/peanut-mcp -e packages/peanut-runtime -e packages/peanut-pipeline -e packages/peanut-tools -e packages/peanut-providers -e .
 python -m pytest -q          # works via pythonpath in pyproject.toml
 ```
 

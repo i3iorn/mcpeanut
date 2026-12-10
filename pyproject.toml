@@ -10,13 +10,19 @@ requires-python = ">=3.10"
 dependencies = [
     "docstring-parser>=0.16",
     "ollama>=0.4",
+    # Workspace packages (see [tool.uv.sources]). Plain pip cannot
+    # resolve these from PyPI; install the whole workspace in one
+    # command instead:  pip install -e packages/peanut-core -e
+    # packages/peanut-logging ... -e .  (or use `uv sync`).
     "peanut-core",
     "peanut-hooks",
     "peanut-logging",
     "peanut-mcp",
+    "peanut-pipeline",
     "peanut-presentation",
     "peanut-providers",
     "peanut-repository",
+    "peanut-runtime",
     "peanut-tools",
     "PyYAML>=6.0",
     "urlps>=1.1.4",
@@ -31,9 +37,11 @@ peanut-core = { workspace = true }
 peanut-hooks = { workspace = true }
 peanut-logging = { workspace = true }
 peanut-mcp = { workspace = true }
+peanut-pipeline = { workspace = true }
 peanut-presentation = { workspace = true }
 peanut-providers = { workspace = true }
 peanut-repository = { workspace = true }
+peanut-runtime = { workspace = true }
 peanut-tools = { workspace = true }
 
 [project.optional-dependencies]
@@ -68,9 +76,11 @@ pythonpath = [
     "packages/peanut-hooks/src",
     "packages/peanut-logging/src",
     "packages/peanut-mcp/src",
+    "packages/peanut-pipeline/src",
     "packages/peanut-presentation/src",
     "packages/peanut-providers/src",
     "packages/peanut-repository/src",
+    "packages/peanut-runtime/src",
     "packages/peanut-tools/src",
 ]
 asyncio_mode = "strict"

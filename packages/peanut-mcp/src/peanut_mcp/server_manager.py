@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from .client import MCPClient
 from .tool_result import MCPToolResult
@@ -21,13 +21,33 @@ class _ToolOwner:
     original_name: str
 
 
+LocalToolHandler = Callable[[dict[str, Any]], MCPToolResult]
+"""A built-in (in-process) tool handler: arguments in, result out.
+
+Registered via :meth:`MCPServerManager.register_local_tools` and
+executed directly by the manager instead of being forwarded to an
+MCP server — e.g. tools that answer questions about the host
+process itself (daemon status, configuration), which no external
+server could know."""
+
+
 class MCPServerManager:
     """Starts, stops, and routes tool calls across multiple MCP servers."""
 
     def __init__(self) -> None:
+        self._clients: dict[str, MCPClient] = {}
         self._tool_owners: dict[str, _ToolOwner] = {}
         self._failed_servers: set[str] = set()
         self._tool_cache: dict[str, list[dict[str, Any]]] = {}
+        self._start_failures: list[tuple[str, str]] = []
+        # Built-in tools, keyed by the logical server name they were
+        # registered under. Kept apart from _clients/_tool_cache so a
+        # load_servers() reload (which replaces every external
+        # client) does not discard them.
+        self._local_servers: dict[
+            str, tuple[list[dict[str, Any]], dict[str, LocalToolHandler]]
+        ] = {}
+        self._local_handlers: dict[str, LocalToolHandler] = {}
 
     def load_servers(self, configs: list[ServerConfig]):
         if not configs:
@@ -58,6 +78,7 @@ class MCPServerManager:
         # the failed set described the old configuration's clients,
         # which no longer exist.
         self._failed_servers = set()
+        self._start_failures = []
 
         # Tool schemas are effectively immutable within a session,
         # but a load/reload replaces every client, so the cache must
@@ -71,6 +92,59 @@ class MCPServerManager:
     @property
     def server_names(self) -> list[str]:
         return list(self._clients.keys())
+
+    @property
+    def start_failures(self) -> list[tuple[str, str]]:
+        """``(server_name, error)`` pairs from the most recent
+        :meth:`start`, empty when every server started cleanly (or
+        start has not run since the last load). Retained so the
+        host application can answer "which of my servers are
+        actually up?" without re-deriving it from logs."""
+
+        return list(self._start_failures)
+
+    def register_local_tools(
+        self,
+        server_name: str,
+        tools: list[dict[str, Any]],
+        handlers: dict[str, LocalToolHandler],
+    ) -> None:
+        """Register built-in tools executed in-process.
+
+        ``tools`` are MCP-shaped definitions (``name`` /
+        ``description`` / ``inputSchema``) exactly as an external
+        server would advertise them; ``handlers`` maps each tool
+        name to its implementation. Local tools claim their names
+        before external servers in :meth:`list_tools` (an external
+        tool colliding with one is namespaced instead), are
+        dispatched directly by :meth:`call_tool`, and survive
+        :meth:`load_servers` reloads. Re-registering the same
+        ``server_name`` replaces its previous tools.
+        """
+
+        tool_names = {
+            tool.get("name")
+            for tool in tools
+            if isinstance(tool.get("name"), str)
+        }
+        handler_names = set(handlers)
+
+        if tool_names != handler_names:
+            raise ValueError(
+                "Local tool definitions and handlers for server "
+                f"{server_name!r} disagree: "
+                f"definitions without handlers: "
+                f"{sorted(str(n) for n in tool_names - handler_names)}, "
+                f"handlers without definitions: "
+                f"{sorted(handler_names - tool_names)}."
+            )
+
+        self._local_servers[server_name] = (list(tools), dict(handlers))
+        # First registration wins a name, matching list_tools().
+        self._local_handlers = {}
+        for _tools, server_handlers in self._local_servers.values():
+            for name, handler in server_handlers.items():
+                self._local_handlers.setdefault(name, handler)
 
     # --------------------------------------------------------
     # Lifecycle
@@ -152,6 +226,8 @@ class MCPServerManager:
                 },
             )
 
+        self._start_failures = list(failures)
+
         return failures
 
     def close(self, *, verbose: bool = True) -> None:
@@ -210,6 +286,36 @@ class MCPServerManager:
         self._tool_owners = {}
 
         aggregated: list[dict[str, Any]] = []
+
+        # Built-in tools first: they answer questions about this
+        # process (daemon status, configuration), so an external
+        # server exposing a same-named tool is the one namespaced
+        # as <server>.<tool> by the collision handling below.
+        for server_name, (local_tools, _handlers) in self._local_servers.items():
+
+            for raw_tool in local_tools:
+
+                local_name = raw_tool.get("name")
+
+                if not isinstance(local_name, str) or not local_name.strip():
+                    continue
+
+                if local_name in self._tool_owners:
+                    _logger.warning(
+                        "local tool '%s' from built-in server '%s' "
+                        "collides with an already-registered local "
+                        "tool; skipping it.",
+                        local_name,
+                        server_name,
+                    )
+                    continue
+
+                self._tool_owners[local_name] = _ToolOwner(
+                    server_name=server_name,
+                    original_name=local_name,
+                )
+
+                aggregated.append(raw_tool)
 
         for server_name, client in self._clients.items():
 
@@ -279,6 +385,21 @@ class MCPServerManager:
         arguments: dict[str, Any],
     ) -> MCPToolResult:
         """Route a tool call to whichever server registered it."""
+
+        local_handler = self._local_handlers.get(name)
+
+        if local_handler is not None:
+            try:
+                return local_handler(arguments)
+            except Exception as exc:
+                _logger.exception(
+                    "Local tool '%s' raised an exception.",
+                    name,
+                    extra={"event": "local_tool_failed", "tool_name": name},
+                )
+                return MCPToolResult.error(
+                    f"Internal tool '{name}' failed: {exc}"
+                )
 
         owner = self._tool_owners.get(name)
 

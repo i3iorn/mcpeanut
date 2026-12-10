@@ -52,3 +52,21 @@ def test_reset_failure_memory_allows_a_fresh_attempt():
     assert third.is_error
     assert "failed previously" not in third.text
     assert len(mcp.calls) == 2, "a fresh attempt should reach the MCP server"
+
+
+def test_replace_all_swaps_tools_in_place_for_existing_holders():
+    """Reload regression: /reload loaded 21 tools into the runner
+    while /tools — holding the startup registry object — still
+    showed none. replace_all mutates that shared object so every
+    holder sees the new set without being re-pointed."""
+
+    registry = ToolRegistry()
+    holder_view = registry  # e.g. the CommandHandler's snapshot
+
+    registry.replace_all([tool_def("search"), tool_def("lookup")])
+
+    assert [t.name for t in holder_view.definitions] == ["search", "lookup"]
+
+    registry.replace_all([tool_def("search")])
+
+    assert [t.name for t in holder_view.definitions] == ["search"]

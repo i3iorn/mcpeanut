@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Iterator
+from typing import Any, Iterable, Iterator
 
 from peanut_core.tools import ToolDefinition
 from peanut_logging import get_logger
@@ -88,6 +88,25 @@ class ToolRegistry:
             )
 
         self._tools[tool.name] = tool
+
+    def replace_all(
+        self,
+        definitions: Iterable[ToolDefinition],
+    ) -> None:
+        """Replace every registered tool with ``definitions``, in place.
+
+        In-place matters: several long-lived holders (the agent's
+        executor, the orchestrator, the interactive command handler)
+        all reference the one startup registry object. Swapping in a
+        freshly built registry leaves those holders pointing at the
+        stale one — a reloaded server's tools then never appear in
+        e.g. ``/tools`` even though the runner itself can call them.
+        Mutating the existing dict keeps every holder current.
+        """
+
+        self._tools.clear()
+        for tool in definitions:
+            self.register(tool)
 
     def get(
         self,

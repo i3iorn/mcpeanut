@@ -60,6 +60,8 @@ class ProviderMessage(Protocol):
 class ProviderClient(Protocol):
     """A model backend the runner can talk to."""
 
+    provider_name: str
+
     def __init__(self, config: ModelSettings) -> None: ...
 
     @property

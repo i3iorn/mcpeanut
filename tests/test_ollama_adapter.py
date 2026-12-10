@@ -389,3 +389,52 @@ def test_temperature_is_omitted_when_not_configured(monkeypatch):
     client.chat([user_message("hi")])
 
     assert "temperature" not in seen["options"]
+
+
+def _client_with_list_response(response) -> OllamaClient:
+    """An OllamaClient whose ``list()`` returns ``response`` — the
+    constructor itself does not talk to the server."""
+
+    from types import SimpleNamespace
+
+    client = OllamaClient.__new__(OllamaClient)
+    client._client = SimpleNamespace(list=lambda: response)
+    return client
+
+
+def test_models_unwraps_the_sdk_list_response():
+    """Regression: ``client.list()`` returns a ListResponse; iterating
+    it yields pydantic (key, value) pairs, so ``m.model`` raised
+    AttributeError and every caller fell back to an empty list — the
+    interactive shell could never list installed models."""
+
+    from types import SimpleNamespace
+
+    client = _client_with_list_response(
+        SimpleNamespace(
+            models=[
+                SimpleNamespace(model="qwen3.5:4b"),
+                SimpleNamespace(model="lfm2.5:latest"),
+            ]
+        )
+    )
+
+    assert client.models == ["qwen3.5:4b", "lfm2.5:latest"]
+    assert client.provider_name == "ollama"
+
+
+def test_models_accepts_dict_and_bare_list_shapes():
+    """Older SDKs/mocks may return a bare list or a dict, with entries
+    as dicts or objects exposing ``model`` or ``name``."""
+
+    from types import SimpleNamespace
+
+    dict_client = _client_with_list_response(
+        {"models": [{"model": "a:latest"}, {"name": "b:latest"}]}
+    )
+    assert dict_client.models == ["a:latest", "b:latest"]
+
+    list_client = _client_with_list_response(
+        [SimpleNamespace(model="c:latest"), SimpleNamespace(name="d:latest")]
+    )
+    assert list_client.models == ["c:latest", "d:latest"]

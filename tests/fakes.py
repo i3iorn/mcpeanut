@@ -54,6 +54,8 @@ class FakeCall:
 class FakeProvider:
     """A ProviderClient that replays scripted replies."""
 
+    provider_name = "fake"
+
     def __init__(
         self,
         replies: Sequence[FakeMessage | BaseException],
@@ -141,6 +143,25 @@ class FakeMCP:
     results: dict[str, MCPToolResult] = field(default_factory=dict)
     raises: dict[str, BaseException] = field(default_factory=dict)
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    # Manager-shaped surface (load_servers/start/list_tools/
+    # server_names) so AgentRunner.reload_servers() can run against
+    # this fake: `tools` are the raw MCP-shaped definitions
+    # list_tools() hands back.
+    tools: list[dict[str, Any]] = field(default_factory=list)
+    loaded_configs: list[Any] = field(default_factory=list)
+
+    @property
+    def server_names(self) -> list[str]:
+        return [getattr(c, "name", str(c)) for c in self.loaded_configs]
+
+    def load_servers(self, configs) -> None:
+        self.loaded_configs = list(configs)
+
+    def start(self):
+        return []
+
+    def list_tools(self):
+        return list(self.tools)
 
     def call_tool(
         self,

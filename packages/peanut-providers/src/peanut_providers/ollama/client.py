@@ -34,6 +34,8 @@ _VALID_ROLES = {
 class OllamaClient:
     """Client responsible for communication with Ollama."""
 
+    provider_name = "ollama"
+
     def __init__(self, config: ModelSettings) -> None:
         self.config = config
 
@@ -409,5 +411,35 @@ class OllamaClient:
 
         return converted
 
+    @property
     def models(self) -> list[str]:
-        return [m.model for m in self._client.list()]
+        """Names of the models installed on the local Ollama server.
+
+        ``ollama.Client().list()`` returns a ``ListResponse`` whose
+        ``models`` attribute holds one ``Model`` per installed model;
+        iterating the response itself yields pydantic ``(key, value)``
+        pairs, not models. Older SDKs/mock objects may instead return
+        a bare list or a ``{"models": [...]}`` dict, and entries may be
+        objects or dicts exposing the name as ``model`` or ``name`` —
+        all of those shapes are unwrapped here.
+        """
+
+        response = self._client.list()
+
+        if isinstance(response, dict):
+            entries = response.get("models") or []
+        else:
+            entries = getattr(response, "models", response) or []
+
+        names: list[str] = []
+        for entry in entries:
+            if isinstance(entry, dict):
+                name = entry.get("model") or entry.get("name")
+            else:
+                name = getattr(entry, "model", None) or getattr(
+                    entry, "name", None
+                )
+            if name:
+                names.append(str(name))
+
+        return names

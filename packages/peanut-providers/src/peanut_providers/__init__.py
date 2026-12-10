@@ -3,6 +3,11 @@ from __future__ import annotations
 import importlib
 from collections.abc import Callable
 
+from .errors import (
+    ProviderError,
+    ProviderNotAvailableError,
+    UnknownProviderError,
+)
 from .protocols import ProviderClient, ProviderMessage
 from .settings import ModelSettings
 
@@ -34,20 +39,6 @@ from .settings import ModelSettings
 # adapters that need provider-specific knobs grow that type, and
 # ignore the fields they can't honor (see its docstring).
 #
-
-
-class ProviderError(Exception):
-    """Base class for provider selection and construction errors."""
-
-
-class UnknownProviderError(ProviderError):
-    """The requested provider name is not registered."""
-
-
-class ProviderNotAvailableError(ProviderError):
-    """The provider is registered but cannot be constructed:
-    its SDK package is missing, or its adapter is a stub.
-    """
 
 
 ProviderFactory = Callable[[ModelSettings], ProviderClient]

@@ -19,6 +19,9 @@ class CommandState:
     """
 
     model: str | None = None
+    provider: str | None = None
+    provider_model: str | None = None
+    persist: bool = False
     server_configs: list[ServerConfig] | None = None
 
 

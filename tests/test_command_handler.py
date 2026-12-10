@@ -7,6 +7,8 @@ from fakes import tool_def
 
 
 def build_handler() -> CommandHandler:
+    from types import SimpleNamespace
+
     from peanut_providers import create_provider
     from peanut_providers.settings import ModelSettings
 
@@ -17,6 +19,17 @@ def build_handler() -> CommandHandler:
             context_length=1024,
             max_output_tokens=256,
         ),
+    )
+
+    # Deterministic model listing, independent of any Ollama server
+    # on the test machine: model-a is current, model-b is switchable.
+    provider._client = SimpleNamespace(
+        list=lambda: SimpleNamespace(
+            models=[
+                SimpleNamespace(model="model-a"),
+                SimpleNamespace(model="model-b"),
+            ]
+        )
     )
 
     return CommandHandler(
@@ -145,3 +158,79 @@ def test_a_genuine_unknown_command_is_still_reported_as_such():
     assert result.handled
     assert not result.pass_to_agent
     assert "Unknown command: /frobnicate" in result.message[0]
+
+
+def test_model_with_an_unknown_name_errors_and_names_the_provider():
+    """Regression: the error path read ``provider.config.provider``,
+    which ModelSettings has no such field for — building the error
+    itself raised AttributeError instead of reporting the bad model."""
+
+    result = handle(build_handler(), "/model nope")
+
+    assert result.handled
+    assert result.error is not None
+    assert result.state.model is None
+    assert "ollama" in str(result.error)
+    assert "model-a" in str(result.error)
+
+
+def test_model_with_save_flag_requests_persistence():
+    result = handle(build_handler(), "/model model-b --save")
+
+    assert result.state.model == "model-b"
+    assert result.state.persist
+
+
+def test_model_without_save_flag_does_not_persist():
+    result = handle(build_handler(), "/model model-b")
+
+    assert result.state.model == "model-b"
+    assert not result.state.persist
+
+
+def test_provider_with_no_argument_does_not_request_a_switch():
+
+    result = handle(build_handler(), "/provider")
+
+    assert result.handled
+    assert result.state.provider is None
+    assert result.error is None
+
+
+def test_provider_with_a_name_requests_a_switch_via_state():
+
+    result = handle(build_handler(), "/provider ollama")
+
+    assert result.handled
+    assert result.state.provider == "ollama"
+    assert result.state.provider_model is None
+    assert not result.state.persist
+
+
+def test_provider_name_matching_is_case_insensitive_with_aliases():
+    """`llama_cpp` (the Python-package spelling) must resolve to the
+    registered `llama.cpp`, whatever case the user typed."""
+
+    result = handle(build_handler(), "/provider LLAMA_CPP")
+
+    assert result.state.provider == "llama.cpp"
+    assert result.error is None
+
+
+def test_an_unknown_provider_is_an_error_and_requests_no_switch():
+
+    result = handle(build_handler(), "/provider nope")
+
+    assert result.handled
+    assert result.error is not None
+    assert result.state.provider is None
+    assert "ollama" in "\n".join(result.message)
+
+
+def test_provider_with_a_model_and_save_flag():
+
+    result = handle(build_handler(), "/provider ollama model-b --save")
+
+    assert result.state.provider == "ollama"
+    assert result.state.provider_model == "model-b"
+    assert result.state.persist

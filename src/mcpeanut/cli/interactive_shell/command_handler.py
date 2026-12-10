@@ -8,7 +8,7 @@ from peanut_tools import ToolRegistry
 from peanut_providers import ProviderClient
 from mcpeanut.feedback import FeedbackSink
 from peanut_logging import get_logger
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 from ..coding_command import run_coding_command
 
 _logger = get_logger("interactive_shell.command_handler")
@@ -43,6 +43,26 @@ class CommandHandler:
         self.show_banner = show_banner
         self.feedback_sink = feedback_sink
         self.provider = provider
+
+    def refresh(
+        self,
+        *,
+        tools: ToolRegistry | None = None,
+        provider: ProviderClient | None = None,
+    ) -> None:
+        """Re-point the snapshotted provider/tools at live objects.
+
+        The handler snapshots both at construction; model/provider
+        switches and server reloads replace the runner's live
+        objects, and without this refresh /model validation,
+        /provider listing, /tools, and /clear keep consulting the
+        startup snapshots. Called by AgentRunner.refresh_live_refs.
+        """
+
+        if tools is not None:
+            self.tools = tools
+        if provider is not None:
+            self.provider = provider
 
     def _parse_shell_syntax(self, prompt: str) -> list[str] | None:
         try:

@@ -5,9 +5,10 @@ from .agent_runner import AgentRunner
 from .command_handler import CommandHandler
 from .ntfy import DEFAULT_NTFY_SERVER, NtfyIO
 from .session import InteractiveSession
+from mcpeanut.config import SHOW_STATUS_BAR
 from mcpeanut.feedback import FeedbackSink
 from mcpeanut.orchestration import Orchestrator
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 from peanut_providers import create_provider, ModelSettings
 from mcpeanut.agent import Agent, AgentConfig
 from peanut_mcp import MCPServerManager
@@ -25,6 +26,7 @@ def interactive_shell(
     show_banner: bool,
     provider: str,
     orchestrator: Orchestrator | None = None,
+    internal_state=None,
     feedback_sink: FeedbackSink | None = None,
     ntfy_topic: str | None = None,
     ntfy_server: URL | None = None,
@@ -52,6 +54,8 @@ def interactive_shell(
         context_length=context_length,
         max_output_tokens=max_output_tokens,
         orchestrator=orchestrator,
+        tools=tools,
+        internal_state=internal_state,
     )
 
     commands = CommandHandler(
@@ -88,6 +92,7 @@ def interactive_shell(
         prompt_source=prompt_source,
         response_sink=response_sink,
         stop_key=stop_key,
+        show_status_bar=bool(SHOW_STATUS_BAR),
     )
 
     session.run()

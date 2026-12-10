@@ -20,16 +20,17 @@ from .parser import build_parser
 from mcpeanut.agent import run_agent
 from mcpeanut.daemon.ipc import default_socket_path, daemon_is_running, send_request
 from mcpeanut.daemon.protocol import DaemonRequest
-from mcpeanut.output import MAX_VERBOSITY, output
+from mcpeanut.console.output import MAX_VERBOSITY, output
 from peanut_providers import available_providers, create_provider, ModelSettings
 from peanut_core.stop import StopRequest, StopRequested
 from peanut_tools import ToolRegistry, ToolExecutor
 from ..config import CLI_COLUMNS, DEFAULT_MODEL, DEFAULT_PROVIDER, MIN_COLUMNS, get_user_setting
 from mcpeanut.feedback import FileFeedbackSink
+from mcpeanut.internal_tools import InternalState, register_system_info_tools
 from peanut_logging import configure_app_logging, get_logger
 from peanut_mcp import MCPServerManager
 from ..orchestration import Orchestrator
-from .base import _build_logging_config, _build_server_configs, _build_orchestration_config
+from .base import _build_logging_config, _build_server_configs, _build_orchestration_config, get_resolved_server_file
 
 _logger = get_logger(__name__)
 
@@ -60,6 +61,26 @@ def _start_and_get_tools(mcp: MCPServerManager) -> ToolRegistry:
     """Start MCP servers and build the tool registry."""
     mcp_tools = mcp.list_tools()
     return ToolRegistry.from_mcp(mcp_tools)
+
+
+def _build_orchestrator(args, *, mcp, tools, resolved_provider, resolved_model, logging_config) -> Orchestrator:
+    """Construct the orchestration pipeline from resolved CLI args.
+
+    One-shot (--orchestrate) and interactive modes both need one;
+    the construction was previously duplicated verbatim in both
+    branches, so the two could drift apart silently.
+    """
+
+    return Orchestrator(
+        default_model=resolved_model,
+        mcp=mcp,
+        tools=tools,
+        config=_build_orchestration_config(args, logging_config),
+        provider=resolved_provider,
+        context_length=args.context_length,
+        max_output_tokens=args.max_output_tokens,
+        training_examples_path=args.training_examples,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -329,6 +350,16 @@ def main() -> int:
 
     mcp.load_servers(server_configs)
 
+    # Built-in self-knowledge tools (system_info.*): registered on
+    # the manager before startup so they are part of the very first
+    # tool listing, and survive /reload like any other server's.
+    internal_state = InternalState(
+        provider=resolved_provider,
+        model=resolved_model,
+        servers_file=get_resolved_server_file(),
+    )
+    register_system_info_tools(mcp, internal_state)
+
     try:
 
         # ----------------------------------------------------
@@ -402,15 +433,13 @@ def main() -> int:
             try:
                 with KeyStopWatcher(stop, args.stop_key):
                     if args.orchestrate:
-                        orchestrator = Orchestrator(
-                            default_model=resolved_model,
+                        orchestrator = _build_orchestrator(
+                            args,
                             mcp=mcp,
                             tools=tools,
-                            config=_build_orchestration_config(args, logging_config),
-                            provider=resolved_provider,
-                            context_length=args.context_length,
-                            max_output_tokens=args.max_output_tokens,
-                            training_examples_path=args.training_examples,
+                            resolved_provider=resolved_provider,
+                            resolved_model=resolved_model,
+                            logging_config=logging_config,
                         )
                         output.verbosity(1, "Orchestration pipeline enabled.")
                         result = orchestrator.run(args.prompt, stop=stop)
@@ -481,15 +510,13 @@ def main() -> int:
         # Interactive mode
         # ----------------------------------------------------
         # Always use orchestration pipeline for interactive shell.
-        orchestrator = Orchestrator(
-            default_model=resolved_model,
+        orchestrator = _build_orchestrator(
+            args,
             mcp=mcp,
             tools=tools,
-            config=_build_orchestration_config(args, logging_config),
-            provider=resolved_provider,
-            context_length=args.context_length,
-            max_output_tokens=args.max_output_tokens,
-            training_examples_path=args.training_examples,
+            resolved_provider=resolved_provider,
+            resolved_model=resolved_model,
+            logging_config=logging_config,
         )
         output.verbosity(1, "Orchestration pipeline enabled.")
 
@@ -506,6 +533,7 @@ def main() -> int:
             show_banner=not args.no_banner and not args.silent,
             provider=resolved_provider,
             orchestrator=orchestrator,
+            internal_state=internal_state,
             feedback_sink=sink,
             ntfy_topic=args.ntfy_topic,
             ntfy_server=parse_url(args.ntfy_server),

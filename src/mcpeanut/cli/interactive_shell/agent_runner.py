@@ -3,12 +3,13 @@ from __future__ import annotations
 import os
 
 from mcpeanut.agent import Agent
+from mcpeanut.internal_tools import InternalState
 from peanut_mcp import ServerConfig
 from mcpeanut.feedback import ask_feedback
 from peanut_logging import get_logger
 from peanut_mcp import MCPServerManager
 from mcpeanut.orchestration import Orchestrator
-from mcpeanut.pipeline import Pipeline, load_agents, PipelineState
+from peanut_pipeline import Pipeline, load_agents, PipelineState
 from peanut_core.stop import StopRequest, StopRequested
 from peanut_tools import ToolRegistry
 
@@ -40,12 +41,23 @@ class AgentRunner:
         context_length: int,
         max_output_tokens: int,
         orchestrator: Orchestrator | None,
+        tools: ToolRegistry | None = None,
+        internal_state: InternalState | None = None,
     ):
         self.mcp = mcp
         self.max_iterations = max_iterations
         self.context_length = context_length
         self.max_output_tokens = max_output_tokens
         self.orchestrator = orchestrator
+        # The one registry object shared by the executor, the
+        # command handler, and (when present) the orchestrator.
+        # reload_servers() mutates it in place via replace_all(), so
+        # it must exist from construction — previously it was only
+        # created by the first reload's assignment, which in-place
+        # replacement cannot rely on. Falls back to the executor's
+        # registry (the same object in normal wiring).
+        self.tools = tools if tools is not None else agent.executor.registry
+        self.internal_state = internal_state
         self.pipeline = Pipeline()
         if _agent_pipeline_enabled():
             _logger.warning(
@@ -91,8 +103,15 @@ class AgentRunner:
             self.mcp.list_tools()
         )
 
-        self.tools = refreshed
-        # removed direct mutation
+        # Mutate the startup registry object in place rather than
+        # only re-pointing this runner at a new one: the interactive
+        # CommandHandler (backing /tools, /clear) holds that same
+        # object from construction, so swapping registries left it
+        # staring at the pre-reload (often empty) tool set while the
+        # runner could see the new tools fine.
+        self.tools.replace_all(refreshed.definitions)
+        refreshed = self.tools
+
         self.agent.update_registry(refreshed)
 
         if self.orchestrator is not None:
@@ -113,25 +132,26 @@ class AgentRunner:
 
     def switch_agent(self, agent: Agent) -> None:
         """
-        Point the plain-runner loop at a different model.
-
-        Not supported in orchestrated mode: the orchestrator builds
-        up to three separate provider clients (planner, tool
-        matcher, synthesizer) at construction time, and a bare model
-        name has no way to say which of those a caller means to
-        replace.
+        Point the agent at a different provider/model.
 
         The existing conversation history is preserved across the
         switch — this changes which model answers the next turn,
         not the fact that it's still the same ongoing conversation.
+
+        In orchestrated mode the planner/tool-matcher/synthesizer
+        stage clients are rebuilt on the new agent's provider and
+        model as well (see Orchestrator.switch_stage_models), so a
+        /model or /provider switch is not silently ignored by the
+        very pipeline that answers plain prompts interactively.
+        Stages are rebuilt first: if that fails, the current agent
+        stays in place and the caller reports the failed switch.
         """
 
         if self.orchestrator is not None:
-            raise ValueError(
-                "Switching models isn't supported in --orchestrate "
-                "mode: the planner, tool matcher, and synthesizer "
-                "each use their own model."
+            self.orchestrator.switch_stage_models(
+                agent.get_provider_name(), agent.get_model_name()
             )
+
         prev_agent = self.agent
         # Preserve conversation history across the switch.
         agent.conversation = prev_agent.conversation
@@ -146,6 +166,48 @@ class AgentRunner:
                 "new_model": self.agent.get_model_name(),
             },
         )
+
+    def refresh_live_refs(self, handler=None) -> None:
+        """Re-point dependent views at this runner's live objects.
+
+        Two dependents snapshot runner-owned state at construction:
+
+        - the built-in ``system_info`` tools, which report
+          provider/model from the shared ``InternalState``;
+        - an interactive ``CommandHandler``, which snapshots the
+          provider client and tool registry.
+
+        Model/provider switches replace the agent (and its
+        provider client) and reloads replace the registry, so
+        after either, the session calls this to bring both back
+        in sync — e.g. /tools showing no tools right after a
+        successful /reload loaded them. This used to live in the
+        session as getattr-guarded reaching into the runner; the
+        runner owns these references, so it owns keeping them
+        current. ``handler`` is optional because the
+        InternalState sync matters even with no shell attached.
+        """
+
+        if self.internal_state is not None:
+            self.internal_state.provider = self.agent.get_provider_name()
+            model = self.agent.get_model_name()
+            if model:
+                self.internal_state.model = model
+
+        if handler is None:
+            return
+
+        refresh = getattr(handler, "refresh", None)
+        if callable(refresh):
+            refresh(tools=self.tools, provider=self.agent.provider)
+            return
+
+        # Duck-typed handler doubles (tests, future handlers) that
+        # expose the snapshotted attributes directly.
+        if hasattr(handler, "provider"):
+            handler.provider = self.agent.provider
+        if hasattr(handler, "tools"):
+            handler.tools = self.tools
 
     def run(
         self,
@@ -163,7 +225,7 @@ class AgentRunner:
         if use_orchestrator and self.orchestrator is not None:
             result = self.orchestrator.run(
                 prompt,
-                session_context=self._render_session_context(),
+                session_context=self._session_turns(),
                 stop=stop,
             )
 
@@ -189,12 +251,19 @@ class AgentRunner:
         )
         return answer
 
-    def _render_session_context(self) -> str | None:
-        """Summarize prior turns for the planner.
+    def _session_turns(self) -> tuple[tuple[str, str], ...] | None:
+        """Prior turns for the planner, as (prompt, answer) pairs.
+
+        Handed over as turns, not a rendered string: the planner
+        expands each pair into a real user/assistant message pair,
+        so history keeps its roles instead of arriving as a
+        transcript blob whose fake ``User:``/``Assistant:`` lines
+        a small model can mistake for the current conversation.
 
         Bounded by the same `context_max_chars` the orchestrator
-        already uses to cap step context, dropping the oldest turns
-        first, so a long-running session can't grow this without
+        already uses to cap step context, dropping the oldest
+        turns first (from the copy — recorded history itself is
+        kept), so a long-running session can't grow this without
         bound.
         """
 
@@ -203,19 +272,19 @@ class AgentRunner:
 
         max_chars = self.orchestrator.config.context_max_chars
 
-        def render(turns: list[tuple[str, str]]) -> str:
-            lines = ["Earlier in this conversation:"]
-            for turn_prompt, turn_answer in turns:
-                lines.append(f"User: {turn_prompt}")
-                lines.append(f"Assistant: {turn_answer}")
-            return "\n".join(lines)
+        def size(turns: list[tuple[str, str]]) -> int:
+            return sum(len(p) + len(a) for p, a in turns)
 
-        while len(render(self._turn_history)) > max_chars and len(self._turn_history) > 1:
-            self._turn_history.pop(0)
+        turns = list(self._turn_history)
 
-        text = render(self._turn_history)
+        while len(turns) > 1 and size(turns) > max_chars:
+            turns.pop(0)
 
-        if len(text) > max_chars:
-            text = text[-max_chars:]
+        if turns and size(turns) > max_chars:
+            prompt, answer = turns[0]
+            answer = answer[: max(0, len(answer) - (size(turns) - max_chars))]
+            turns[0] = (prompt, answer)
+            prompt = prompt[: max(0, len(prompt) - (size(turns) - max_chars))]
+            turns[0] = (prompt, answer)
 
-        return text
+        return tuple(turns)

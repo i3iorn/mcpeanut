@@ -1,15 +1,44 @@
 from collections.abc import Callable
+import time
+
+from .status_bar import RunStats, collect_snapshot, format_status_line
 
 from .command_handler import CommandHandler
 from .agent_runner import AgentRunner
 from .commands import COMMAND_REGISTRY, CommandResult
 from .ntfy import NtfyIO, NtfyStopWatcher, STOP_TOKEN
 from .stop_control import KeyStopWatcher
-from mcpeanut.output import output
+from mcpeanut.console.output import output
+from mcpeanut.config import set_user_setting
 from peanut_core.stop import StopRequest, StopRequested
 from peanut_logging import get_logger
+from peanut_providers import ModelSettings, create_provider
 
 _logger = get_logger(__name__)
+
+
+def _provider_models(provider) -> list[str]:
+    """Model names a provider reports, tolerating both the property
+    and method styles (and providers that report none)."""
+
+    try:
+        models = provider.models
+        if callable(models):
+            return list(models())
+        return list(models)
+    except Exception:  # pragma: no cover - defensive
+        return []
+
+
+def _provider_name(provider) -> str | None:
+    """Display name for a provider client, or None if unknown."""
+
+    if provider is None:
+        return None
+    name = getattr(provider, "provider_name", None)
+    if isinstance(name, str) and name:
+        return name
+    return type(provider).__name__
 
 
 class TerminalPromptSource:
@@ -56,13 +85,18 @@ class InteractiveSession:
         prompt_source: object | None = None,
         response_sink: Callable[[str], None] | None = None,
         stop_key: str = "escape",
+        show_status_bar: bool = True,
     ):
         self.runner = agent
         self.commands = commands
         self.columns = columns
         self.show_banner = show_banner
         self.stop_key = stop_key
+        self.show_status_bar = show_status_bar
         self.last_answer: str | None = None
+        self._turns = 0
+        self._last_run: RunStats | None = None
+        self._started_at: float | None = None
 
         # `prompt_source` only needs a next_prompt() -> str | None
         # method — TerminalPromptSource by default, or e.g. NtfyIO
@@ -76,17 +110,22 @@ class InteractiveSession:
         self.response_sink = response_sink
 
     def run(self) -> None:
+        self._started_at = time.monotonic()
         if self.show_banner:
             output.banner(
                 model=self.runner.agent.get_model_name(),
                 tools=self.runner.agent.get_registered_tools(),
                 width=self.columns,
+                provider=_provider_name(
+                    getattr(self.runner.agent, "provider", None)
+                ),
                 context_length=self.runner.context_length,
                 max_output_tokens=self.runner.max_output_tokens,
                 commands=sorted(c.name for c in COMMAND_REGISTRY),
             )
 
         while True:
+            self._render_status_bar()
             prompt = self.prompt_source.next_prompt()
 
             if prompt is None:
@@ -180,11 +219,17 @@ class InteractiveSession:
                         remote_watcher.start()
 
                     try:
+                        run_started = time.perf_counter()
                         self.last_answer = self.runner.run(
                             prompt,
                             stop=stop,
                             use_orchestrator=result.pass_to_agent,
                         )
+                        self._last_run = RunStats(
+                            duration_s=time.perf_counter() - run_started,
+                            output_chars=len(str(self.last_answer)),
+                        )
+                        self._turns += 1
                     finally:
                         if remote_watcher is not None:
                             remote_watcher.stop()
@@ -228,6 +273,41 @@ class InteractiveSession:
                 output.error(str(exc))
                 self._publish(f"Error: {exc}")
 
+    def _render_status_bar(self) -> None:
+        """Print the status line above the next prompt.
+
+        Terminal-only by design: an ntfy-driven session has no
+        screen (and its user is on a phone), and a piped stdin
+        would only collect escape-free junk via stderr. Best-effort
+        — a broken snapshot must never break the prompt loop.
+        """
+
+        if not self.show_status_bar:
+            return
+        if not isinstance(self.prompt_source, TerminalPromptSource):
+            return
+        if not output.is_tty:
+            return
+        try:
+            elapsed = (
+                time.monotonic() - self._started_at
+                if self._started_at is not None
+                else 0.0
+            )
+            snapshot = collect_snapshot(
+                self.runner,
+                context_length=self.runner.context_length,
+                turns=self._turns,
+                elapsed_s=elapsed,
+                last_run=self._last_run,
+            )
+            output.status_bar(format_status_line(snapshot, self.columns))
+        except Exception:  # pragma: no cover - defensive
+            _logger.debug(
+                "Status bar rendering failed.",
+                extra={"event": "status_bar_render_failed"},
+            )
+
     def _publish(self, text: str) -> None:
         """Hand a result to response_sink, if one was given.
 
@@ -253,10 +333,20 @@ class InteractiveSession:
 
         requested_model = result.state.model
 
-        if requested_model is not None:
+        if result.state.provider is not None:
+            self._apply_provider_switch(
+                result.state.provider,
+                result.state.provider_model,
+                result.state.persist,
+            )
+
+        elif requested_model is not None:
             new_agent = self.runner.agent.with_new_model(requested_model)
+            switched = False
             try:
                 self.runner.switch_agent(new_agent)
+                switched = True
+                self.runner.refresh_live_refs(self.commands)
                 output.success(f"Switched to model: {requested_model}")
 
             except Exception as exc:
@@ -269,6 +359,9 @@ class InteractiveSession:
                     },
                 )
                 output.error(str(exc))
+
+            if switched and result.state.persist:
+                self._persist_model(requested_model)
 
         server_configs = result.state.server_configs
 
@@ -289,7 +382,135 @@ class InteractiveSession:
                 if failures:
                     for name, error in failures:
                         output.error(f"Server '{name}' failed to reload: {error}")
-                output.success("Reloaded server configuration.")
+                self.runner.refresh_live_refs(self.commands)
+                message = "Reloaded server configuration."
+                if failures:
+                    message += (
+                        f" ({len(failures)} of {len(server_configs)} "
+                        "server(s) failed to start; their tools are "
+                        "unavailable.)"
+                    )
+                output.success(message)
+
+    def _persist_model(self, model: str) -> None:
+        """Save a model as the persistent default (opt-in via --save).
+
+        A failure here does not undo the in-session switch that
+        already succeeded; it is reported so the user knows the
+        choice only lasts for this session.
+        """
+
+        try:
+            set_user_setting("llm.model", model)
+        except Exception as exc:
+            _logger.warning(
+                "Persisting model failed.",
+                extra={
+                    "event": "model_persist_failed",
+                    "model": model,
+                    "error": str(exc),
+                },
+            )
+            output.error(f"Switched, but saving the model failed: {exc}")
+        else:
+            output.success("Saved model as your default.")
+
+    def _apply_provider_switch(
+        self,
+        provider_name: str,
+        requested_model: str | None,
+        persist: bool,
+    ) -> None:
+        """Switch the runner to another provider (``/provider``).
+
+        The new client is built from the current provider's settings
+        so context/output limits and retry policy carry over. An
+        explicitly requested model is validated against the new
+        provider's reported models and the switch aborted — keeping
+        the old provider — when it isn't one of them; with no model
+        requested, the current model is kept when the new provider
+        offers it (or reports nothing), falling back to its first
+        reported model otherwise.
+        """
+
+        current_provider = self.runner.agent.provider
+        current_model = current_provider.model
+        current_config = current_provider.config
+
+        def settings_for(model: str) -> ModelSettings:
+            return ModelSettings(
+                model=model,
+                context_length=current_config.context_length,
+                max_output_tokens=current_config.max_output_tokens,
+                request_timeout=current_config.request_timeout,
+                temperature=current_config.temperature,
+                retry_max_attempts=current_config.retry_max_attempts,
+                retry_base_delay=current_config.retry_base_delay,
+            )
+
+        try:
+            new_provider = create_provider(
+                provider_name,
+                settings_for(requested_model or current_model),
+            )
+            available = _provider_models(new_provider)
+
+            if requested_model:
+                if available and requested_model not in available:
+                    output.error(
+                        f"Unknown model {requested_model!r} for provider "
+                        f"{provider_name}. Available: {', '.join(available)}"
+                    )
+                    return
+                final_model = requested_model
+            elif available and current_model not in available:
+                final_model = available[0]
+                new_provider = create_provider(
+                    provider_name, settings_for(final_model)
+                )
+            else:
+                final_model = current_model
+
+            new_agent = self.runner.agent.with_new_provider(new_provider)
+            self.runner.switch_agent(new_agent)
+            self.runner.refresh_live_refs(self.commands)
+
+        except Exception as exc:
+            _logger.warning(
+                "Provider switch failed.",
+                extra={
+                    "event": "provider_switch_failed",
+                    "requested_provider": provider_name,
+                    "requested_model": requested_model,
+                    "error": str(exc),
+                },
+            )
+            output.error(str(exc))
+            return
+
+        output.success(
+            f"Switched to provider: {provider_name} (model: {final_model})"
+        )
+
+        if persist:
+            try:
+                set_user_setting("llm.provider", provider_name)
+                set_user_setting("llm.model", final_model)
+            except Exception as exc:
+                _logger.warning(
+                    "Persisting provider/model failed.",
+                    extra={
+                        "event": "provider_persist_failed",
+                        "provider": provider_name,
+                        "model": final_model,
+                        "error": str(exc),
+                    },
+                )
+                output.error(
+                    f"Switched, but saving the provider/model failed: {exc}"
+                )
+            else:
+                output.success("Saved provider and model as your defaults.")
 
     def _render_message(self, result: CommandResult) -> None:
         """

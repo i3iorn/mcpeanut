@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import logging
+from types import SimpleNamespace
 
 from mcpeanut.cli.interactive_shell.commands import CommandResult, CommandState
 from mcpeanut.cli.interactive_shell.ntfy import STOP_TOKEN
 from mcpeanut.cli.interactive_shell.session import InteractiveSession
+from mcpeanut.internal_tools import InternalState
 from peanut_core.stop import StopRequested, StopRequest
+from peanut_providers import ModelSettings
 
 
 class FakeMcp:
@@ -30,6 +33,14 @@ class FakeAgentRunner:
     def __init__(self):
         self.model = "model-a"
         self.agent = self  # facade compatibility
+        self.provider = SimpleNamespace(
+            provider_name="ollama",
+            model="model-a",
+            models=["model-a", "model-b"],
+            config=ModelSettings(
+                model="model-a", context_length=1024, max_output_tokens=256
+            ),
+        )
         self.context_length = 1024
         self.max_output_tokens = 256
         self.switch_calls: list[str] = []
@@ -37,11 +48,20 @@ class FakeAgentRunner:
         self.raise_on_run: Exception | None = None
         self.mcp = FakeMcp()
         self._turn_history: list[tuple[str, str]] = []
+        self.internal_state = None
+        self.refresh_calls: list = []
 
     def with_new_model(self, requested_model: str):
         new_agent = FakeAgentRunner()
         new_agent.model = requested_model
         new_agent.agent = new_agent
+        return new_agent
+
+    def with_new_provider(self, provider_client):
+        new_agent = FakeAgentRunner()
+        new_agent.model = provider_client.model
+        new_agent.agent = new_agent
+        new_agent.provider = provider_client
         return new_agent
 
     def switch_agent(self, agent) -> None:
@@ -50,6 +70,12 @@ class FakeAgentRunner:
         if hasattr(agent, 'model'):
             self.switch_calls.append(agent.model)
             self.model = agent.model
+        # Like the real AgentRunner: the runner now points at the
+        # new agent (and its provider client).
+        self.agent = agent
+        provider = getattr(agent, "provider", None)
+        if provider is not None:
+            self.provider = provider
 
     def get_model_name(self) -> str:
         return self.model
@@ -65,6 +91,22 @@ class FakeAgentRunner:
 
     def reload_servers(self, configs: list) -> list:
         return self.mcp.load_servers(configs) or []
+
+    def refresh_live_refs(self, handler=None) -> None:
+        """Mirror of AgentRunner.refresh_live_refs for the facade:
+        sync InternalState from the live provider and re-point a
+        duck-typed handler's snapshots."""
+        self.refresh_calls.append(handler)
+        state = getattr(self, "internal_state", None)
+        if state is not None:
+            state.provider = self.provider.provider_name
+            state.model = self.provider.model
+        if handler is not None:
+            if hasattr(handler, "provider"):
+                handler.provider = self.provider
+            tools = getattr(self, "tools", None)
+            if tools is not None and hasattr(handler, "tools"):
+                handler.tools = tools
 
     def run(self, prompt: str, *, stop: StopRequest | None = None, use_orchestrator: bool = True) -> str:
         self.last_use_orchestrator = use_orchestrator
@@ -121,6 +163,219 @@ def test_apply_state_does_nothing_without_a_model_key():
     session._apply_state(CommandResult(handled=True))
 
     assert agent.switch_calls == []
+
+
+def _fake_create_provider(models):
+    """A create_provider stand-in building a stub client that reports
+    ``models`` and carries whatever model its settings asked for."""
+
+    def create(name, settings):
+        return SimpleNamespace(
+            provider_name=name,
+            model=settings.model,
+            config=settings,
+            models=list(models),
+        )
+
+    return create
+
+
+def _capture_saved_settings(monkeypatch) -> list[tuple[str, str]]:
+    saved: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        "mcpeanut.cli.interactive_shell.session.set_user_setting",
+        lambda key, value: saved.append((key, value)),
+    )
+    return saved
+
+
+def test_provider_switch_keeps_the_current_model_when_available(monkeypatch):
+
+    monkeypatch.setattr(
+        "mcpeanut.cli.interactive_shell.session.create_provider",
+        _fake_create_provider(["model-a", "model-x"]),
+    )
+    session, agent = build_session()
+
+    session._apply_state(
+        CommandResult(
+            handled=True, state=CommandState(provider="llama.cpp")
+        )
+    )
+
+    assert agent.switch_calls == ["model-a"]
+    assert agent.model == "model-a"
+
+
+def test_provider_switch_falls_back_to_the_first_model(monkeypatch):
+    """No model requested and the current one isn't offered by the
+    new provider: land on its first reported model rather than a
+    name it cannot serve."""
+
+    monkeypatch.setattr(
+        "mcpeanut.cli.interactive_shell.session.create_provider",
+        _fake_create_provider(["model-x", "model-y"]),
+    )
+    session, agent = build_session()
+
+    session._apply_state(
+        CommandResult(
+            handled=True, state=CommandState(provider="llama.cpp")
+        )
+    )
+
+    assert agent.switch_calls == ["model-x"]
+    assert agent.model == "model-x"
+
+
+def test_provider_switch_aborts_on_an_unknown_explicit_model(monkeypatch):
+    """An explicitly requested model the new provider doesn't offer
+    aborts the switch entirely — the old provider stays in place."""
+
+    monkeypatch.setattr(
+        "mcpeanut.cli.interactive_shell.session.create_provider",
+        _fake_create_provider(["model-x"]),
+    )
+    session, agent = build_session()
+
+    session._apply_state(
+        CommandResult(
+            handled=True,
+            state=CommandState(provider="llama.cpp", provider_model="nope"),
+        )
+    )
+
+    assert agent.switch_calls == []
+    assert agent.model == "model-a"
+
+
+def test_provider_switch_with_save_persists_provider_and_model(monkeypatch):
+
+    monkeypatch.setattr(
+        "mcpeanut.cli.interactive_shell.session.create_provider",
+        _fake_create_provider(["model-x"]),
+    )
+    saved = _capture_saved_settings(monkeypatch)
+    session, agent = build_session()
+
+    session._apply_state(
+        CommandResult(
+            handled=True,
+            state=CommandState(
+                provider="llama.cpp", provider_model="model-x", persist=True
+            ),
+        )
+    )
+
+    assert agent.model == "model-x"
+    assert saved == [("llm.provider", "llama.cpp"), ("llm.model", "model-x")]
+
+
+def test_model_switch_with_save_persists_only_the_model(monkeypatch):
+
+    saved = _capture_saved_settings(monkeypatch)
+    session, agent = build_session()
+
+    session._apply_state(
+        CommandResult(
+            handled=True, state=CommandState(model="model-z", persist=True)
+        )
+    )
+
+    assert agent.model == "model-z"
+    assert saved == [("llm.model", "model-z")]
+
+
+def test_model_switch_without_save_persists_nothing(monkeypatch):
+
+    saved = _capture_saved_settings(monkeypatch)
+    session, agent = build_session()
+
+    session._apply_state(
+        CommandResult(handled=True, state=CommandState(model="model-z"))
+    )
+
+    assert agent.model == "model-z"
+    assert saved == []
+
+
+class _SnapshotHandler:
+    """A CommandHandler stand-in carrying construction-time snapshots,
+    like the real one: provider/tools captured once, never refreshed
+    on its own."""
+
+    def __init__(self):
+        self.provider = "stale-provider"
+        self.tools = "stale-tools"
+
+    def handle(self, prompt, last_answer, *, context_length, max_output_tokens, turn_history=None):
+        return CommandResult(handled=False, pass_to_agent=True)
+
+
+def _session_with_snapshot_handler():
+    agent = FakeAgentRunner()
+    handler = _SnapshotHandler()
+    session = InteractiveSession(
+        agent=agent, commands=handler, columns=80, show_banner=False
+    )
+    return session, agent, handler
+
+
+def test_reload_repoints_the_handler_at_the_live_tools():
+    """/reload regression: the runner loaded the new tools, but
+    /tools kept showing the startup snapshot (none) because the
+    handler was never updated."""
+
+    session, agent, handler = _session_with_snapshot_handler()
+    live_tools = object()
+    agent.tools = live_tools
+
+    session._apply_state(
+        CommandResult(
+            handled=True, state=CommandState(server_configs=["fake-config"])
+        )
+    )
+
+    assert handler.tools is live_tools
+
+
+def test_model_switch_repoints_the_handler_at_the_live_provider():
+    """After /model, the handler's snapshot provider still names the
+    old model: /model validation and listings would consult it."""
+
+    session, agent, handler = _session_with_snapshot_handler()
+
+    session._apply_state(
+        CommandResult(handled=True, state=CommandState(model="model-b"))
+    )
+
+    assert handler.provider is agent.provider
+
+
+def test_provider_switch_updates_internal_state_for_system_info_tools(
+    monkeypatch,
+):
+    """system_info.get_config/info must report the session's current
+    provider/model, not the startup ones: the session keeps the
+    shared InternalState current on switches."""
+
+    monkeypatch.setattr(
+        "mcpeanut.cli.interactive_shell.session.create_provider",
+        _fake_create_provider(["model-x"]),
+    )
+    session, agent = build_session()
+    state = InternalState(provider="ollama", model="model-a")
+    agent.internal_state = state
+
+    session._apply_state(
+        CommandResult(
+            handled=True,
+            state=CommandState(provider="llama.cpp", provider_model="model-x"),
+        )
+    )
+
+    assert state.provider == "llama.cpp"
+    assert state.model == "model-x"
 
 
 def test_apply_state_reloads_servers_when_server_configs_set():

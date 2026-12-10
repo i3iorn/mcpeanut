@@ -1,8 +1,9 @@
 import datetime
 
 from mcpeanut.config import load_server_configs
+from peanut_providers import available_providers
 from mcpeanut.feedback import FeedbackRecord, Rating
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 from ._command import InteractiveCommand
 from .input import CommandInput
 from .parameter import CommandParameter
@@ -41,6 +42,7 @@ def clear_fn(command_input: CommandInput) -> CommandResult:
         model=command_input.provider.model,
         tools=command_input.tools,
         width=command_input.columns,
+        provider=_provider_name(command_input.provider),
         context_length=command_input.context_length,
         max_output_tokens=command_input.max_output_tokens,
         commands=sorted(
@@ -214,8 +216,8 @@ def _provider_models(provider) -> list[str]:
     and method styles across provider implementations.
 
     Returns an empty list if the provider cannot enumerate models
-    (e.g. the Ollama SDK mock used in tests doesn't return model
-    objects with a .model attribute).
+    (e.g. the Ollama server is unreachable, or a test double doesn't
+    report any).
     """
     try:
         models = provider.models
@@ -226,8 +228,55 @@ def _provider_models(provider) -> list[str]:
         return []
 
 
+def _provider_name(provider) -> str:
+    """The provider's registered name, for display and matching.
+
+    Adapters carry ``provider_name``; test doubles and older clients
+    may not, in which case the class name is the most useful label
+    available. (``provider.config`` is a ``ModelSettings`` and has
+    no provider name on it.)
+    """
+
+    name = getattr(provider, "provider_name", None)
+    if isinstance(name, str) and name:
+        return name
+    return type(provider).__name__
+
+
+_PROVIDER_ALIASES = {
+    "llama_cpp": "llama.cpp",
+    "llama-cpp": "llama.cpp",
+    "llamacpp": "llama.cpp",
+}
+
+
+def _normalize_provider_name(name: str) -> str:
+    """Canonical form of a user-typed provider name: lower-cased,
+    with the common spellings of llama.cpp folded onto it."""
+
+    normalized = name.strip().lower()
+    return _PROVIDER_ALIASES.get(normalized, normalized)
+
+
+# `/model` and `/provider` take their persistence opt-in as a
+# trailing positional token (`save` or `--save`) because command
+# parameters are positional only — there is no generic flag parser.
+_SAVE_TOKENS = {"save", "--save"}
+
+
+def _take_save_flag(*values: str | None) -> bool:
+    return any(value in _SAVE_TOKENS for value in values)
+
+
 def model_fn(command_input: CommandInput) -> CommandResult:
     requested_model = command_input.get("model")
+
+    # `/model --save` lands the flag in the model slot; treat it as
+    # "no model requested" rather than a model literally named
+    # "--save".
+    persist = _take_save_flag(requested_model, command_input.get("save"))
+    if requested_model in _SAVE_TOKENS:
+        requested_model = None
 
     if requested_model:
         # Validate against available models before switching.
@@ -237,13 +286,13 @@ def model_fn(command_input: CommandInput) -> CommandResult:
                 handled=True,
                 error=ValueError(
                     f"Unknown model {requested_model!r} for provider "
-                    f"{command_input.provider.config.provider}. "
+                    f"{_provider_name(command_input.provider)}. "
                     f"Available: {', '.join(available)}"
                 ),
                 message=[
                     f"Unknown model {requested_model!r}. Available: "
                     f"{', '.join(available)}",
-                    "Usage: /model <model-name>",
+                    "Usage: /model <model-name> [--save]",
                 ],
             )
 
@@ -254,13 +303,19 @@ def model_fn(command_input: CommandInput) -> CommandResult:
         # switch has actually been attempted.
         return CommandResult(
             handled=True,
-            state=CommandState(model=requested_model),
+            state=CommandState(model=requested_model, persist=persist),
         )
 
     available = _provider_models(command_input.provider)
     current = command_input.provider.model
 
-    lines = [f"\nModel: {current}\n"]
+    lines = [
+        f"\nProvider: {_provider_name(command_input.provider)}",
+        f"Model: {current}",
+        f"Context length: {command_input.context_length:,} tokens",
+        f"Max output tokens: {command_input.max_output_tokens:,}",
+        "",
+    ]
     if available:
         lines.append("Available models:")
         for m in available:
@@ -269,10 +324,78 @@ def model_fn(command_input: CommandInput) -> CommandResult:
     else:
         lines.append("(provider does not report available models)")
 
+    lines.append("")
+    lines.append("Switch model: /model <model-name> [--save]")
+    lines.append("Switch provider: /provider <provider> [model] [--save]")
+
     output.info("\n".join(lines))
 
     return CommandResult(
         handled=True,
+    )
+
+
+# ----------------------------------------------------------------------
+# /provider
+# ----------------------------------------------------------------------
+
+def provider_fn(command_input: CommandInput) -> CommandResult:
+    requested_provider = command_input.get("provider")
+    requested_model = command_input.get("model")
+
+    # `/provider ollama --save` lands the flag in the model slot.
+    persist = _take_save_flag(requested_model, command_input.get("save"))
+    if requested_model in _SAVE_TOKENS:
+        requested_model = None
+
+    available = available_providers()
+    current_name = _provider_name(command_input.provider)
+
+    if not requested_provider:
+        lines = [f"\nProvider: {current_name}\n", "Available providers:"]
+        for name in available:
+            marker = " (current)" if name.lower() == current_name.lower() else ""
+            lines.append(f"  {name}{marker}")
+        lines.append("")
+        lines.append("Switch provider: /provider <provider> [model] [--save]")
+
+        output.info("\n".join(lines))
+
+        return CommandResult(
+            handled=True,
+        )
+
+    normalized = _normalize_provider_name(requested_provider)
+    canonical = next(
+        (name for name in available if name.lower() == normalized), None
+    )
+
+    if canonical is None:
+        return CommandResult(
+            handled=True,
+            error=ValueError(
+                f"Unknown provider {requested_provider!r}. "
+                f"Available: {', '.join(available)}"
+            ),
+            message=[
+                f"Unknown provider {requested_provider!r}. "
+                f"Available: {', '.join(available)}",
+                "Usage: /provider <provider> [model] [--save]",
+            ],
+        )
+
+    # As with /model, the session performs the switch: it builds the
+    # new provider client (validating an explicitly requested model
+    # against it, and keeping the current model when it carries over
+    # or falling back to the new provider's first model), swaps it
+    # into the runner, and persists only when `persist` was asked for.
+    return CommandResult(
+        handled=True,
+        state=CommandState(
+            provider=canonical,
+            provider_model=requested_model,
+            persist=persist,
+        ),
     )
 
 
@@ -285,6 +408,11 @@ model_command = InteractiveCommand(
         CommandParameter(
             name="model",
             description="Model name.",
+            required=False,
+        ),
+        CommandParameter(
+            name="save",
+            description="Pass 'save' or '--save' to persist the model as the default.",
             required=False,
         ),
     ),
@@ -306,7 +434,50 @@ models_command = InteractiveCommand(
             description="Model name.",
             required=False,
         ),
+        CommandParameter(
+            name="save",
+            description="Pass 'save' or '--save' to persist the model as the default.",
+            required=False,
+        ),
     ),
+)
+
+
+# ----------------------------------------------------------------------
+# /provider(s)
+# ----------------------------------------------------------------------
+
+provider_command = InteractiveCommand(
+    name="/provider",
+    description="Show or select a provider.",
+    aliases=(),
+    command=provider_fn,
+    parameters=(
+        CommandParameter(
+            name="provider",
+            description="Provider name (e.g. ollama, llama.cpp).",
+            required=False,
+        ),
+        CommandParameter(
+            name="model",
+            description="Model to use with the new provider. Defaults to the current model when available there, else its first model.",
+            required=False,
+        ),
+        CommandParameter(
+            name="save",
+            description="Pass 'save' or '--save' to persist the provider and model as the defaults.",
+            required=False,
+        ),
+    ),
+)
+
+
+providers_command = InteractiveCommand(
+    name="/providers",
+    description="Show or select a provider.",
+    aliases=(),
+    command=provider_fn,
+    parameters=provider_command.parameters,
 )
 
 

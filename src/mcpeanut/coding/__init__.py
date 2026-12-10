@@ -60,6 +60,8 @@ from .context import build_task_context
 
 from .investigation import investigate, build_search_terms
 
+from .service import execute_task
+
 __all__ = [
     "TaskRequirements",
     "PlanStep",
@@ -90,4 +92,5 @@ __all__ = [
     "build_task_context",
     "investigate",
     "build_search_terms",
+    "execute_task",
 ]

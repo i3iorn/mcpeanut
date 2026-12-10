@@ -3,14 +3,14 @@ from __future__ import annotations
 import os
 
 from mcpeanut.agent import Agent
-from mcpeanut.config import ServerConfig
+from peanut_mcp import ServerConfig
 from mcpeanut.feedback import ask_feedback
-from mcpeanut.logging import get_logger
-from mcpeanut.mcp_client import MCPServerManager
+from peanut_logging import get_logger
+from peanut_mcp import MCPServerManager
 from mcpeanut.orchestration import Orchestrator
 from mcpeanut.pipeline import Pipeline, load_agents, PipelineState
-from mcpeanut.stop import StopRequest, StopRequested
-from mcpeanut.tools import ToolRegistry
+from peanut_core.stop import StopRequest, StopRequested
+from peanut_tools import ToolRegistry
 
 _logger = get_logger("interactive_shell.agent_runner")
 

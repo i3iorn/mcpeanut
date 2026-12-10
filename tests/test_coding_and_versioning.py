@@ -5,7 +5,7 @@ import pytest
 from mcpeanut.coding import CodingEngine, TaskStateStore
 from mcpeanut.coding.models import PatchRecord, TaskStatus
 from mcpeanut.orchestration.direct_resolver import resolve_direct
-from mcpeanut.tools import ToolDefinition
+from peanut_tools import ToolDefinition
 from mcpeanut.validation import compute_unified_diff
 from mcpeanut.versioning import VersionStore
 

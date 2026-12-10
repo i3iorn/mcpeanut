@@ -4,7 +4,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from mcpeanut.mcp_client.transport.http import HttpTransport
+from peanut_mcp.transport.http import HttpTransport
 
 
 def test_send_request_returns_the_parsed_json_body(monkeypatch):

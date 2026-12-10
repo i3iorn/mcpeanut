@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Protocol, TYPE_CHECKING, runtime_checkable
 
-from ..repository import RepositoryIndexer
+from peanut_repository import RepositoryIndexer
 from ..versioning import VersionStore
 from .models import (
     InvestigationFinding,

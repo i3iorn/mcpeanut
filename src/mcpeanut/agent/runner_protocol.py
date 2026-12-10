@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from mcpeanut.stop import StopRequest
+from peanut_core.stop import StopRequest
 
 
 class AgentRunnerProtocol(Protocol):

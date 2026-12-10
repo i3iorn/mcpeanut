@@ -6,7 +6,7 @@ import pytest
 
 from mcpeanut.agent.agent import Agent
 from mcpeanut.agent.config import AgentConfig
-from mcpeanut.tools import ToolRegistry, ToolExecutor
+from peanut_tools import ToolRegistry, ToolExecutor
 from mcpeanut.cli.interactive_shell.agent_runner import AgentRunner
 
 from fakes import FakeMCP, FakeProvider, FakeMessage, tool_def

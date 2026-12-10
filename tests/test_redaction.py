@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 import logging
 
-from mcpeanut.logging.formatter import JSONLFormatter
-from mcpeanut.logging.redaction import is_sensitive_key, redact
+from peanut_logging.formatter import JSONLFormatter
+from peanut_logging.redaction import is_sensitive_key, redact
 
 
 # ============================================================

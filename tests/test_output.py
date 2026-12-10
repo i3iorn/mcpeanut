@@ -37,7 +37,7 @@ def test_terminal_follows_reassigned_streams(capsys):
     import io
     from contextlib import redirect_stdout, redirect_stderr
 
-    from mcpeanut.presentation.terminal import Terminal
+    from peanut_presentation.terminal import Terminal
 
     terminal = Terminal()
 
@@ -59,7 +59,7 @@ def test_terminal_still_honours_explicitly_passed_streams():
 
     import io
 
-    from mcpeanut.presentation.terminal import Terminal
+    from peanut_presentation.terminal import Terminal
 
     target = io.StringIO()
 

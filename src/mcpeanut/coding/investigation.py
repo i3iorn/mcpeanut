@@ -14,7 +14,7 @@ import re
 import sqlite3
 from typing import List
 
-from ..repository import RepositoryIndexer
+from peanut_repository import RepositoryIndexer
 from .models import InvestigationFinding, TaskRequirements
 
 

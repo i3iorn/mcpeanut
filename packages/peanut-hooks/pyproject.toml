@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "peanut-hooks"
+version = "0.1.0"
+description = "Hook/listener engine with sync/async execution, sandbox and policies."
+requires-python = ">=3.10"
+dependencies = ["peanut-logging"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

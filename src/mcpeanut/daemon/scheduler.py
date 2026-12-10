@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 from typing import Callable, Optional
 
-from mcpeanut.logging import get_logger
+from peanut_logging import get_logger
 
 _logger = get_logger(__name__)
 

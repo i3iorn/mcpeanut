@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from mcpeanut.logging import get_logger
-from mcpeanut.mcp_client import MCPToolResult
-from mcpeanut.tools import ToolCall, ToolExecutor, serialize_mcp_tool_result
+from peanut_logging import get_logger
+from peanut_mcp import MCPToolResult
+from peanut_tools import ToolCall, ToolExecutor, serialize_mcp_tool_result
 
 from .conversation import Conversation
-from mcpeanut.providers import ProviderMessage
+from peanut_providers import ProviderMessage
 
 _logger = get_logger("runner-runner")
 

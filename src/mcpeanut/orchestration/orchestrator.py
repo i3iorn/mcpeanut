@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from mcpeanut.providers import ModelSettings, create_provider
-from mcpeanut.tools import ToolExecutor, ToolRegistry, ToolCall
+from peanut_providers import ModelSettings, create_provider
+from peanut_tools import ToolExecutor, ToolRegistry, ToolCall
 from ..config import DEFAULT_PROVIDER, OrchestrationConfig
-from ..logging import get_logger, run_context
-from mcpeanut.mcp_client import MCPServerManager
+from peanut_logging import get_logger, run_context
+from peanut_mcp import MCPServerManager
 from mcpeanut.output import output
-from mcpeanut.stop import StopRequest
+from peanut_core.stop import StopRequest
 
 from .context import RunContext
 from .example_writer import ToolMatcherTrainingWriter

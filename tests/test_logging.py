@@ -5,9 +5,8 @@ import logging
 
 import pytest
 
-from mcpeanut.config import LoggingConfig
-from mcpeanut.logging import TRACE, get_logger
-from mcpeanut.logging.configure import configure_app_logging
+from peanut_logging import LoggingConfig, TRACE, get_logger
+from peanut_logging.configure import configure_app_logging
 
 
 def test_trace_is_below_debug():

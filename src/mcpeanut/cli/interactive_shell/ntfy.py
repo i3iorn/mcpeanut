@@ -7,8 +7,8 @@ import urllib.error
 import urllib.request
 from collections.abc import Iterator
 
-from mcpeanut.logging import get_logger
-from mcpeanut.stop import StopRequest
+from peanut_logging import get_logger
+from peanut_core.stop import StopRequest
 
 _logger = get_logger("interactive_shell.ntfy")
 

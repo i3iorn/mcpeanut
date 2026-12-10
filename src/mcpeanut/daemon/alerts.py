@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from mcpeanut.logging import get_logger
+from peanut_logging import get_logger
 from mcpeanut.validation import (
     AccuracyReport,
     DiffValidationResult,

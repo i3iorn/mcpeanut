@@ -6,7 +6,7 @@ from typing import Optional
 from .models import Plan, OrchestrationResult
 from ..config import OrchestrationConfig
 from ..feedback import FileFeedbackSink, FeedbackRecord, Rating
-from ..logging import get_logger
+from peanut_logging import get_logger
 
 _logger = get_logger("orchestration.gatekeeper")
 

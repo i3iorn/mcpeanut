@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mcpeanut.mcp_client.client import MCPClient
+from peanut_mcp.client import MCPClient
 
 
 class RecordingTransport:
@@ -28,22 +28,17 @@ def test_close_respects_verbose_false(capsys):
     assert "Stopping MCP server" not in (captured.out + captured.err)
 
 
-def test_close_still_reports_when_verbose(capsys, monkeypatch):
-    """Two gates apply, and both must pass: `verbose` says the
-    caller permits the message at all, and output.verbosity() then
-    gates it on the current threshold. The message is emitted at
-    level 1, so the threshold has to be at least 1."""
-
-    from mcpeanut.output import output
-
-    monkeypatch.setattr(output, "_verbosity", 1)
+def test_close_still_reports_when_verbose(caplog):
+    """peanut_mcp logs shutdown through peanut_logging instead of
+    printing to the terminal (it must not depend on mcpeanut's
+    Output singleton), so the message appears as a log record."""
 
     client = MCPClient(RecordingTransport(), name="srv")
 
-    client.close(verbose=True)
+    with caplog.at_level("INFO"):
+        client.close(verbose=True)
 
-    captured = capsys.readouterr()
-    assert "Stopping MCP server 'srv'" in (captured.out + captured.err)
+    assert "Stopping MCP server 'srv'" in caplog.text
 
 
 def test_close_always_closes_the_transport():
@@ -60,7 +55,7 @@ def test_stdio_transport_close_without_start_does_not_raise():
     existed on StdioTransport, so it raised AttributeError before
     the process-is-None guard and leaked subprocesses on shutdown."""
 
-    from mcpeanut.mcp_client.transport import StdioTransport
+    from peanut_mcp.transport import StdioTransport
 
     transport = StdioTransport(command="definitely-not-a-real-server", args=[], cwd=None)
 

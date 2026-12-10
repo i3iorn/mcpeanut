@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from ..logging import get_logger
+from peanut_logging import get_logger
 
 _logger = get_logger("config.user")
 
@@ -77,6 +77,22 @@ USER_OPTIONS: dict[str, UserOption] = {
                 "--server, or --remote of its own."
             ),
             validate=_validate_servers_file_path,
+        ),
+        UserOption(
+            cli_key="llm.provider",
+            yaml_key="llm.provider",
+            description=(
+                "Default LLM provider name used by the daemon and "
+                "one-shot runs (e.g. ollama, llama.cpp)."
+            ),
+        ),
+        UserOption(
+            cli_key="llm.model",
+            yaml_key="llm.model",
+            description=(
+                "Default LLM model name used by the daemon and "
+                "one-shot runs."
+            ),
         ),
     )
 }

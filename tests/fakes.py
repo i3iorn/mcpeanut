@@ -4,13 +4,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from mcpeanut.messages import (
+from peanut_core.messages import (
     ConversationMessage,
     NeutralToolCall,
     assistant_message,
 )
-from mcpeanut.tools import ToolDefinition
-from mcpeanut.mcp_client import MCPToolResult
+from peanut_tools import ToolDefinition
+from peanut_mcp import MCPToolResult
 
 # ============================================================
 # Test doubles for the provider seam

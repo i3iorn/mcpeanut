@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mcpeanut.mcp_client import MCPToolResult
+from peanut_mcp import MCPToolResult
 from mcpeanut.orchestration.context import RunContext
 from mcpeanut.orchestration.models import PlanStep, StepResult
 

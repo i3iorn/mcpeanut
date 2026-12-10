@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .logging_config import LoggingConfig
+from peanut_logging import LoggingConfig
+
+from .logging_config import load_logging_config
 from .runtime import _PIPELINE_SECTION, _LLM_PLANNER, _LLM_TOOL_MATCHER, _LLM_SYNTHESIZER, _require
 
 # ============================================================
@@ -74,7 +76,7 @@ class OrchestrationConfig:
         _PIPELINE_SECTION, "parallel_workers", "pipeline"
     )
 
-    logging: LoggingConfig = field(default_factory=LoggingConfig)
+    logging: LoggingConfig = field(default_factory=load_logging_config)
 
     def __post_init__(self) -> None:
 
@@ -148,5 +150,5 @@ class OrchestrationConfig:
 # provider adapter imports this module (e.g. ModelSettings reads
 # DEFAULT_REQUEST_TIMEOUT), so a factory here that imports the
 # adapters would be a circular import. It lives in
-# mcpeanut.providers instead; this module owns only the
+# peanut_providers instead; this module owns only the
 # `llm.provider` string, as DEFAULT_PROVIDER above.

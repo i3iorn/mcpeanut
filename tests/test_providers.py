@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from mcpeanut.providers import (
+from peanut_providers import (
     ModelSettings,
     ProviderNotAvailableError,
     UnknownProviderError,
@@ -48,7 +48,7 @@ def test_llama_cpp_is_registered():
 def test_llama_cpp_rejects_missing_sdk(monkeypatch):
     """A llama.cpp provider whose package is absent fails on selection."""
     for name in list(sys.modules):
-        if name.startswith("mcpeanut.providers.llama_cpp"):
+        if name.startswith("peanut_providers.llama_cpp"):
             monkeypatch.delitem(sys.modules, name)
 
     monkeypatch.setitem(sys.modules, "llama_cpp", None)
@@ -66,7 +66,7 @@ def test_llama_cpp_name_is_case_and_space_insensitive_via_registry(monkeypatch):
     the SDK import to fail so the assertion works on any machine.
     """
     for name in list(sys.modules):
-        if name.startswith("mcpeanut.providers.llama_cpp"):
+        if name.startswith("peanut_providers.llama_cpp"):
             monkeypatch.delitem(sys.modules, name)
 
     monkeypatch.setitem(sys.modules, "llama_cpp", None)
@@ -95,7 +95,7 @@ def test_missing_sdk_is_reported_as_unavailable(monkeypatch):
     """
 
     for name in list(sys.modules):
-        if name.startswith("mcpeanut.providers.ollama"):
+        if name.startswith("peanut_providers.ollama"):
             monkeypatch.delitem(sys.modules, name)
 
     monkeypatch.setitem(sys.modules, "ollama", None)

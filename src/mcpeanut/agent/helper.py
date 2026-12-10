@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from mcpeanut.providers import ModelSettings, create_provider
-from mcpeanut.stop import StopRequest
-from mcpeanut.tools import ToolExecutor
+from peanut_providers import ModelSettings, create_provider
+from peanut_core.stop import StopRequest
+from peanut_tools import ToolExecutor
 
 from .agent import Agent
 from .config import AgentConfig

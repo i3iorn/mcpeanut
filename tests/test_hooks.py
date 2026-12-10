@@ -5,11 +5,11 @@ import time
 
 import pytest
 
-from mcpeanut.hooks.core.engine import HookEngine
-from mcpeanut.hooks.model.context import HookRequest, HookSpec
-from mcpeanut.hooks.model.listener import ListenerSpec
-from mcpeanut.hooks.registry.hooks import HookRegistry
-from mcpeanut.hooks.registry.listeners import ListenerRegistry
+from peanut_hooks.core.engine import HookEngine
+from peanut_hooks.model.context import HookRequest, HookSpec
+from peanut_hooks.model.listener import ListenerSpec
+from peanut_hooks.registry.hooks import HookRegistry
+from peanut_hooks.registry.listeners import ListenerRegistry
 
 
 @pytest.fixture

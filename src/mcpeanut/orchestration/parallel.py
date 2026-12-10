@@ -3,9 +3,9 @@ from __future__ import annotations
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable, TypeVar
 
-from mcpeanut.stop import StopRequest
+from peanut_core.stop import StopRequest
 
-from ..logging import get_logger
+from peanut_logging import get_logger
 
 _logger = get_logger("orchestration.parallel")
 

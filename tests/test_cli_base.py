@@ -6,7 +6,8 @@ import json
 import pytest
 
 from mcpeanut.cli.base import _build_server_configs
-from mcpeanut.config import RemoteServerConfig, StdioServerConfig, user as user_config
+from mcpeanut.config import user as user_config
+from peanut_mcp import RemoteServerConfig, StdioServerConfig
 
 
 class ParserError(Exception):

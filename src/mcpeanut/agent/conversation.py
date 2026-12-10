@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from mcpeanut.messages import (
+from peanut_core.messages import (
     TOOL_ROLE,
     ConversationMessage,
     NeutralToolCall,
@@ -14,7 +14,7 @@ from mcpeanut.messages import (
 )
 from mcpeanut.config import DEFAULT_MAX_MESSAGES, SYSTEM_PROMPT
 from .message_validation import validate_message
-from mcpeanut.logging import get_logger
+from peanut_logging import get_logger
 
 
 _logger = get_logger("agent.conversation")

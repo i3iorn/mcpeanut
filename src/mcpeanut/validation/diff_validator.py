@@ -18,10 +18,9 @@ import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, TYPE_CHECKING
+from typing import List, Optional
 
-if TYPE_CHECKING:
-    from mcpeanut.coding.models import PatchRecord, TaskState
+from mcpeanut.validation.protocols import PatchLike, TaskLike
 
 from mcpeanut.versioning import VersionStore
 
@@ -214,7 +213,7 @@ class DiffValidationResult:
 
 
 def validate_patch(
-    patch: PatchRecord,
+    patch: PatchLike,
     *,
     original: str,
     modified: str,
@@ -263,7 +262,7 @@ def validate_patch(
 
 
 def validate_task(
-    task_state: TaskState,
+    task_state: TaskLike,
     *,
     store: VersionStore,
     workspace: str = ".",

@@ -1,14 +1,14 @@
 from __future__ import annotations
 
-from mcpeanut.tools import ToolRegistry
+from peanut_tools import ToolRegistry
 from mcpeanut.cli.interactive_shell.command_handler import CommandHandler
 
 from fakes import tool_def
 
 
 def build_handler() -> CommandHandler:
-    from mcpeanut.providers import create_provider
-    from mcpeanut.providers.settings import ModelSettings
+    from peanut_providers import create_provider
+    from peanut_providers.settings import ModelSettings
 
     provider = create_provider(
         "ollama",

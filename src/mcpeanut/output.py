@@ -7,7 +7,7 @@ from typing import Any
 from warnings import warn
 
 from mcpeanut.config import SHOW_SPINNER, VERBOSITY
-from mcpeanut.presentation.colors import (
+from peanut_presentation.colors import (
     BRIGHT_CYAN,
     BRIGHT_GREEN,
     BRIGHT_RED,
@@ -18,7 +18,7 @@ from mcpeanut.presentation.colors import (
     Style,
     styled,
 )
-from mcpeanut.presentation.components import (
+from peanut_presentation.components import (
     Panel,
     Table,
     Column,
@@ -26,14 +26,14 @@ from mcpeanut.presentation.components import (
     ProgressBar,
     CodeBlock,
 )
-from mcpeanut.presentation.formatters import ResultFormatter
-from mcpeanut.presentation.layout import Box
-from mcpeanut.presentation.spinner import Spinner as PresentationSpinner
-from mcpeanut.presentation.style import ROUNDED
-from mcpeanut.presentation.terminal import Terminal
-from mcpeanut.presentation.text import TerminalText
-from mcpeanut.presentation.types import Command, Tool
-from mcpeanut.presentation.widgets import PeanutWidgets
+from peanut_presentation.formatters import ResultFormatter
+from peanut_presentation.layout import Box
+from peanut_presentation.spinner import Spinner as PresentationSpinner
+from peanut_presentation.style import ROUNDED
+from peanut_presentation.terminal import Terminal
+from peanut_presentation.text import TerminalText
+from peanut_presentation.types import Command, Tool
+from peanut_presentation.widgets import PeanutWidgets
 
 
 MIN_VERBOSITY = 0
@@ -43,7 +43,7 @@ MAX_VERBOSITY = 3
 class Output:
     """Application-facing terminal output.
 
-    Built on top of mcpeanut.presentation components.  Provides
+    Built on top of peanut_presentation components.  Provides
     the same methods as before plus new structured-output methods
     (panels, tables, rules, progress bars, formatted tool results,
     JSON, etc.).

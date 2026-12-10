@@ -2,10 +2,10 @@ from __future__ import annotations
 
 import pytest
 
-from mcpeanut.config import StdioServerConfig
-from mcpeanut.mcp_client.client import MCPClient
-from mcpeanut.mcp_client.server_manager import MCPServerManager
-from mcpeanut.mcp_client.tool_result import MCPToolResult
+from peanut_mcp import StdioServerConfig
+from peanut_mcp.client import MCPClient
+from peanut_mcp.server_manager import MCPServerManager
+from peanut_mcp.tool_result import MCPToolResult
 
 from fakes import text_result
 

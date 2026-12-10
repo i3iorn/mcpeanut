@@ -1,6 +1,6 @@
 from urlps import URL
 
-from mcpeanut.tools import ToolRegistry, ToolExecutor
+from peanut_tools import ToolRegistry, ToolExecutor
 from .agent_runner import AgentRunner
 from .command_handler import CommandHandler
 from .ntfy import DEFAULT_NTFY_SERVER, NtfyIO
@@ -8,9 +8,9 @@ from .session import InteractiveSession
 from mcpeanut.feedback import FeedbackSink
 from mcpeanut.orchestration import Orchestrator
 from mcpeanut.output import output
-from mcpeanut.providers import create_provider, ModelSettings
+from peanut_providers import create_provider, ModelSettings
 from mcpeanut.agent import Agent, AgentConfig
-from mcpeanut.mcp_client import MCPServerManager
+from peanut_mcp import MCPServerManager
 
 
 def interactive_shell(

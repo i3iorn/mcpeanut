@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import json
 
-from mcpeanut.messages import NeutralToolCall
-from mcpeanut.stop import StopRequest
-from mcpeanut.tools import ToolDefinition, ToolRegistry
+from peanut_core.messages import NeutralToolCall
+from peanut_core.stop import StopRequest
+from peanut_tools import ToolDefinition, ToolRegistry
 from mcpeanut.config import OrchestrationConfig
-from mcpeanut.mcp_client import MCPToolResult
+from peanut_mcp import MCPToolResult
 from mcpeanut.orchestration import Orchestrator
 
 from fakes import (
@@ -90,7 +90,7 @@ def test_direct_resolution_shortcuts_single_tool_prompt():
     """When the prompt names exactly one tool and quotes its required
     argument, the direct resolver fires and the planner/tool-matcher
     stages are never consulted."""
-    from mcpeanut.tools import ToolDefinition
+    from peanut_tools import ToolDefinition
 
     tool_defs = [
         ToolDefinition(

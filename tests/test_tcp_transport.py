@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from mcpeanut.mcp_client.transport.tcp import TCPTransport
+from peanut_mcp.transport.tcp import TCPTransport
 
 
 class FakeTcpServer:

@@ -10,11 +10,16 @@ in one module:
     runtime.py               loads mcpeanut.yaml and exposes the
                              scalar defaults (models, timeouts,
                              display, system prompt)
-    servers.py               MCP server registration — the stdio /
-                             remote / tcp dataclasses and the
-                             --servers-file loader
-    logging_config.py        LoggingConfig
+    servers.py               --servers-file loader (server config
+                             types live in peanut_mcp)
+    logging_config.py        load_logging_config() -> peanut_logging.LoggingConfig
     orchestration_config.py  OrchestrationConfig
+    daemon_config.py         DaemonConfig
+    user.py                  persistent per-user settings
+
+Server config dataclasses (Stdio/Remote/Tcp) live in peanut_mcp and
+LoggingConfig in peanut_logging; this package owns only mcpeanut's
+YAML policy for them.
 
 Everything is re-exported here, so `from mcpeanut.config import X`
 keeps working regardless of which module X actually lives in.
@@ -44,14 +49,8 @@ from .runtime import (
     SYSTEM_PROMPT,
     VERBOSITY,
 )
-from .servers import (
-    RemoteServerConfig,
-    ServerConfig,
-    StdioServerConfig,
-    TcpServerConfig,
-    load_server_configs,
-)
-from .logging_config import LoggingConfig
+from .servers import load_server_configs
+from .logging_config import load_logging_config
 from .orchestration_config import OrchestrationConfig
 from .daemon_config import DaemonConfig
 from .user import (
@@ -67,7 +66,7 @@ from .user import (
 # provider adapter imports this package (e.g. ModelSettings reads
 # DEFAULT_REQUEST_TIMEOUT), so a factory here that imported the
 # adapters would be a circular import. It lives in
-# mcpeanut.providers instead; this package owns only the
+# peanut_providers instead; this package owns only the
 # `llm.provider` string, as DEFAULT_PROVIDER above.
 
 __all__ = [
@@ -89,12 +88,8 @@ __all__ = [
     "MCP_TOOL_CALL_TIMEOUT",
     "MAX_TOOL_RESULT_CHARS",
     "STOP_KEY",
-    "StdioServerConfig",
-    "RemoteServerConfig",
-    "TcpServerConfig",
-    "ServerConfig",
     "load_server_configs",
-    "LoggingConfig",
+    "load_logging_config",
     "OrchestrationConfig",
     "DaemonConfig",
     "USER_OPTIONS",

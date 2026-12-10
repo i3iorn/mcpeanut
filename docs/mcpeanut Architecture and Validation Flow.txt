@@ -1,0 +1,238 @@
+flowchart TD
+
+    %% =====================================================
+    %% CLI LAYER
+    %% =====================================================
+
+    subgraph CLI["CLI Layer"]
+        direction TB
+
+        C["mcpeanut CLI<br/>cli.py"]
+
+        CC["coding_command<br/>mcpeanut coding --verify"]
+
+        VC["validate_command<br/>mcpeanut validate"]
+
+        C --> CC
+        C --> VC
+    end
+
+    %% =====================================================
+    %% CODING ENGINE
+    %% =====================================================
+
+    subgraph CE["Coding Engine (mcpeanut.coding)"]
+        direction TB
+
+        E["CodingEngine"]
+
+        REQ["1. Requirements"]
+
+        INV["2. Investigate"]
+
+        PLAN["3. Plan"]
+
+        SNAP["4. Snapshot step files"]
+
+        APPLY["5. Apply patch"]
+
+        VALIDATE["6. Validate patch"]
+
+        ACCURACY["7. Accuracy suite"]
+
+        ES["TaskStateStore<br/>SQLite"]
+
+        VS["VersionStore<br/>Git snapshots"]
+
+        PP["PatchHandler<br/>Protocol"]
+
+        AG["AccuracySuite<br/>Checks 1-9"]
+
+        EG["error_guards<br/>Syntax checks"]
+
+        E --> REQ
+        REQ --> INV
+        INV --> PLAN
+        PLAN --> SNAP
+        SNAP --> APPLY
+        APPLY --> VALIDATE
+        VALIDATE --> ACCURACY
+
+        INV --> ES
+        REQ --> ES
+        PLAN --> ES
+
+        SNAP --> VS
+        APPLY --> PP
+        VALIDATE --> EG
+        ACCURACY --> AG
+
+        AG -.-> EG
+    end
+
+    %% =====================================================
+    %% VERIFICATION ENGINE
+    %% =====================================================
+
+    subgraph VE["Verification Engine (mcpeanut.verification)"]
+        direction TB
+
+        VE1["VerificationEngine"]
+
+        VR["ValidationRunner"]
+
+        VE2["SubprocessCommandRunner"]
+
+        VCk["DiffValidationCheck"]
+
+        VE1 --> VR
+        VE1 --> VE2
+
+        VR --> VCk
+        VR --> VE2
+    end
+
+    %% =====================================================
+    %% DATA MODELS
+    %% =====================================================
+
+    subgraph MODELS["Data Models (mcpeanut.*)"]
+        direction LR
+
+        TS["TaskState<br/>task, steps, patches, findings"]
+
+        PR["PatchRecord<br/>claimed diff"]
+
+        DV["DiffValidationResult<br/>actual vs claimed"]
+
+        VRp["ValidationReport"]
+
+        CCc["CheckResult"]
+    end
+
+    %% =====================================================
+    %% VALIDATION PACKAGE
+    %% =====================================================
+
+    subgraph VAL["Validation Package (mcpeanut.validation)"]
+        direction LR
+
+        DVv["diff_validator<br/>compute / apply / normalize diff"]
+
+        AC["accuracy.py<br/>AccuracySuite"]
+
+        VCk2["DiffValidationCheck"]
+
+        AC --> DVv
+        DVv --> VCk2
+    end
+
+    %% =====================================================
+    %% EXTERNAL DEPENDENCIES
+    %% =====================================================
+
+    subgraph EXT["External Dependencies"]
+        direction LR
+
+        GH["Git<br/>snapshot / restore"]
+
+        PY["Python<br/>ast.parse / py_compile"]
+
+        TOOL["ruff / mypy / pytest<br/>Optional external tools"]
+
+        FS["Workspace files"]
+    end
+
+    %% =====================================================
+    %% CLI CONNECTIONS
+    %% =====================================================
+
+    CC -->|"Start coding task"| E
+
+    CC -.->|"--verify enabled"| VE1
+
+    VC -->|"Validate diff"| DVv
+
+    %% =====================================================
+    %% CODING ENGINE CONNECTIONS
+    %% =====================================================
+
+    E -->|"Persist task state"| ES
+
+    ES -->|"Load / update"| TS
+
+    VS <-->|"Save / restore snapshots"| GH
+
+    PP -->|"Modify files"| FS
+
+    PP -->|"Create patch record"| PR
+
+    VALIDATE -->|"Compare claimed and actual diff"| DVv
+
+    AG -->|"Run accuracy checks"| AC
+
+    EG -->|"Syntax validation"| PY
+
+    %% =====================================================
+    %% VERIFICATION CONNECTIONS
+    %% =====================================================
+
+    VE1 -->|"Validate task"| VR
+
+    VR -->|"Run diff validation"| VCk
+
+    VCk -->|"Use shared validator"| DVv
+
+    VR -->|"Execute commands"| VE2
+
+    VE2 -->|"Run syntax checks"| PY
+
+    VE2 -->|"Run lint, type checks and tests"| TOOL
+
+    %% =====================================================
+    %% DATA MODEL CONNECTIONS
+    %% =====================================================
+
+    DVv -.->|"Actual diff result"| DV
+
+    PR -.->|"Claimed diff"| DV
+
+    DV -.->|"Validation outcome"| VRp
+
+    VCk -.->|"Check result"| CCc
+
+    AC -.->|"Accuracy report"| VRp
+
+    VR -.->|"Validation report"| VRp
+
+    ES -.->|"Persist patch and result"| PR
+
+    ES -.->|"Persist task state"| TS
+
+    %% =====================================================
+    %% COMPLETION STATUS
+    %% =====================================================
+
+    E -->|"Final task status"| STATUS["TaskStatus<br/>COMPLETED / FAILED"]
+
+    VRp -.->|"Verification outcome"| STATUS
+
+    %% =====================================================
+    %% VISUAL STYLING
+    %% =====================================================
+
+    classDef cli fill:#e8f1ff,stroke:#2563eb,color:#172554,stroke-width:1.5px
+    classDef coding fill:#ecfdf5,stroke:#16a34a,color:#14532d,stroke-width:1.5px
+    classDef verification fill:#f3e8ff,stroke:#9333ea,color:#581c87,stroke-width:1.5px
+    classDef models fill:#fff7ed,stroke:#ea580c,color:#7c2d12,stroke-width:1.5px
+    classDef validation fill:#eff6ff,stroke:#3b82f6,color:#1e3a8a,stroke-width:1.5px
+    classDef external fill:#f8fafc,stroke:#64748b,color:#334155,stroke-width:1.5px
+    classDef status fill:#dcfce7,stroke:#15803d,color:#14532d,stroke-width:2px
+
+    class C,CC,VC cli
+    class E,REQ,INV,PLAN,SNAP,APPLY,VALIDATE,ACCURACY,ES,VS,PP,AG,EG coding
+    class VE1,VR,VE2,VCk verification
+    class TS,PR,DV,VRp,CCc models
+    class DVv,AC,VCk2 validation
+    class GH,PY,TOOL,FS external
+    class STATUS status

@@ -135,8 +135,8 @@ def run_config_command(argv: list[str]) -> int:
 
             status = value if value is not None else "(not set)"
 
-            output.verbosity(1, f"  {cli_key:<16} {status}")
-            output.verbosity(1, f"    {option.description}")
+            output.info(f"  {cli_key:<16} {status}")
+            output.info(f"    {option.description}")
 
         return 0
 

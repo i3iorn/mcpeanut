@@ -8,8 +8,8 @@ from urlps import parse_url
 from .config_command import run_config_command
 from .daemon_command import run_daemon_command
 from .eval_command import run_eval_command
-from .coding_command import build_coding_parser, run_coding_command
-from .validate_command import build_validate_parser, run_validate_command
+from .coding_command import build_coding_parser
+from .validate_command import build_validate_parser
 from .version_command import run_version_command
 from .watch_command import run_watch_command
 from .task_command import run_task_command
@@ -21,13 +21,13 @@ from mcpeanut.agent import run_agent
 from mcpeanut.daemon.ipc import default_socket_path, daemon_is_running, send_request
 from mcpeanut.daemon.protocol import DaemonRequest
 from mcpeanut.output import MAX_VERBOSITY, output
-from mcpeanut.providers import available_providers
-from mcpeanut.stop import StopRequest, StopRequested
-from mcpeanut.tools import ToolRegistry, ToolExecutor
-from ..config import CLI_COLUMNS, MIN_COLUMNS
+from peanut_providers import available_providers, create_provider, ModelSettings
+from peanut_core.stop import StopRequest, StopRequested
+from peanut_tools import ToolRegistry, ToolExecutor
+from ..config import CLI_COLUMNS, DEFAULT_MODEL, DEFAULT_PROVIDER, MIN_COLUMNS, get_user_setting
 from mcpeanut.feedback import FileFeedbackSink
-from mcpeanut.logging import configure_app_logging, get_logger
-from mcpeanut.mcp_client import MCPServerManager
+from peanut_logging import configure_app_logging, get_logger
+from peanut_mcp import MCPServerManager
 from ..orchestration import Orchestrator
 from .base import _build_logging_config, _build_server_configs, _build_orchestration_config
 
@@ -67,6 +67,20 @@ def _start_and_get_tools(mcp: MCPServerManager) -> ToolRegistry:
 # ---------------------------------------------------------------------------
 
 
+def _provider_models(provider) -> list[str]:
+    """Return available models from a provider, handling both property
+    and method styles across provider implementations.
+
+    Returns an empty list if the provider cannot enumerate models."""
+    try:
+        models = provider.models
+        if callable(models):
+            return models()
+        return list(models)
+    except Exception:  # pragma: no cover - defensive
+        return []
+
+
 def _route_through_daemon(request: DaemonRequest) -> int:
     """Send a request to the background daemon and print the response.
 
@@ -91,7 +105,14 @@ def _route_through_daemon(request: DaemonRequest) -> int:
 
 
 def _ipc_coding(args) -> int:
-    """Route `mcpeanut coding` through the daemon via IPC."""
+    """Route `mcpeanut coding` through the daemon via IPC.
+
+    With --wait, polls task_status until the task reaches a terminal
+    state (COMPLETED or FAILED). Without --wait (default), returns the
+    task id immediately after submission.
+    """
+    import time
+
     request = DaemonRequest(
         cmd="run_task",
         task_id=None,
@@ -107,7 +128,43 @@ def _ipc_coding(args) -> int:
             "limit": args.limit,
         },
     )
-    return _route_through_daemon(request)
+    response = send_request(request, default_socket_path())
+    if not response.ok:
+        output.error(response.error or "daemon request failed")
+        return 1
+
+    task_id = response.result.get("task_id")
+    status = response.result.get("status")
+    output.info(f"Task {task_id} submitted (status: {status}).")
+
+    if not getattr(args, "wait", False):
+        return 0
+
+    # Poll task_status until terminal.
+    deadline = time.time() + 300.0  # 5 minute cap
+    while time.time() < deadline:
+        time.sleep(2.0)
+        status_resp = send_request(
+            DaemonRequest(
+                cmd="task_status",
+                task_id=task_id,
+                workspace=args.workspace,
+                args={"task_id": task_id},
+            ),
+            default_socket_path(),
+        )
+        if not status_resp.ok:
+            output.error(
+                f"Failed to poll status for {task_id}: {status_resp.error}"
+            )
+            return 1
+        status = status_resp.result.get("status")
+        if status in ("completed", "failed"):
+            output.info(f"Task {task_id} reached terminal state: {status}")
+            return 0 if status == "completed" else 1
+
+    output.error(f"Task {task_id} did not reach terminal state within 5 minutes.")
+    return 1
 
 
 def _ipc_validate(args) -> int:
@@ -144,13 +201,19 @@ def main() -> int:
         if daemon_is_running(default_socket_path()):
             args = build_coding_parser().parse_args(argv[1:])
             return _ipc_coding(args)
-        return run_coding_command(argv[1:])
+        output.error(
+            "Daemon is not running. Start it with: mcpeanut daemon start"
+        )
+        return 2
 
     if argv and argv[0] == "validate":
         if daemon_is_running(default_socket_path()):
             args = build_validate_parser().parse_args(argv[1:])
             return _ipc_validate(args)
-        return run_validate_command(argv[1:])
+        output.error(
+            "Daemon is not running. Start it with: mcpeanut daemon start"
+        )
+        return 2
 
     if argv and argv[0] == "daemon":
         return run_daemon_command(argv[1:])
@@ -221,6 +284,32 @@ def main() -> int:
             + ", ".join(available_providers())
         )
 
+    # Resolve provider/model: CLI flag > user setting > mcpeanut.yaml default.
+    resolved_provider = args.provider or get_user_setting("llm.provider")
+    resolved_model = args.model or get_user_setting("llm.model")
+    if not resolved_provider:
+        resolved_provider = DEFAULT_PROVIDER
+    if not resolved_model:
+        resolved_model = DEFAULT_MODEL
+
+    # --list-models: list available models from the provider and exit.
+    if args.list_models:
+        try:
+            client = create_provider(
+                resolved_provider,
+                ModelSettings(model=resolved_model),
+            )
+            models = _provider_models(client)
+        except Exception as exc:  # pragma: no cover - defensive
+            output.error(
+                f"Could not list models for provider {resolved_provider!r}: {exc}"
+            )
+            return 1
+        output.info(f"Available models for provider {resolved_provider}:")
+        for m in models:
+            output.info(f"  {m}")
+        return 0
+
     logging_config = _build_logging_config(args)
     configure_app_logging(logging_config)
 
@@ -228,7 +317,7 @@ def main() -> int:
         "mcpeanut starting: mode=%s orchestrate=%s model=%s",
         "one-shot" if args.prompt else "interactive",
         args.orchestrate,
-        args.model,
+        resolved_model,
     )
 
     server_configs = _build_server_configs(
@@ -314,11 +403,11 @@ def main() -> int:
                 with KeyStopWatcher(stop, args.stop_key):
                     if args.orchestrate:
                         orchestrator = Orchestrator(
-                            default_model=args.model,
+                            default_model=resolved_model,
                             mcp=mcp,
                             tools=tools,
                             config=_build_orchestration_config(args, logging_config),
-                            provider=args.provider,
+                            provider=resolved_provider,
                             context_length=args.context_length,
                             max_output_tokens=args.max_output_tokens,
                             training_examples_path=args.training_examples,
@@ -332,8 +421,8 @@ def main() -> int:
                             if args.output_format == "json" and result.answer:
                                 payload = {
                                     "answer": result.answer,
-                                    "model": args.model,
-                                    "provider": args.provider,
+                                    "model": resolved_model,
+                                    "provider": resolved_provider,
                                     "stopped": True,
                                 }
                                 output.json(payload)
@@ -348,12 +437,12 @@ def main() -> int:
                         answer = result.answer
                     else:
                         answer = run_agent(
-                            model=args.model,
+                            model=resolved_model,
                             prompt=args.prompt,
                             max_iterations=args.max_iterations,
                             context_length=args.context_length,
                             max_output_tokens=args.max_output_tokens,
-                            provider=args.provider,
+                            provider=resolved_provider,
                             executor=executor,
                             stop=stop,
                         )
@@ -365,8 +454,8 @@ def main() -> int:
                 if args.output_format == "json" and partial:
                     payload = {
                         "answer": partial,
-                        "model": args.model,
-                        "provider": args.provider,
+                        "model": resolved_model,
+                        "provider": resolved_provider,
                         "stopped": True,
                     }
                     output.json(payload)
@@ -376,8 +465,8 @@ def main() -> int:
             if args.output_format == "json":
                 payload = {
                     "answer": answer,
-                    "model": args.model,
-                    "provider": args.provider,
+                    "model": resolved_model,
+                    "provider": resolved_provider,
                 }
                 output.json(payload)
             else:
@@ -393,11 +482,11 @@ def main() -> int:
         # ----------------------------------------------------
         # Always use orchestration pipeline for interactive shell.
         orchestrator = Orchestrator(
-            default_model=args.model,
+            default_model=resolved_model,
             mcp=mcp,
             tools=tools,
             config=_build_orchestration_config(args, logging_config),
-            provider=args.provider,
+            provider=resolved_provider,
             context_length=args.context_length,
             max_output_tokens=args.max_output_tokens,
             training_examples_path=args.training_examples,
@@ -407,7 +496,7 @@ def main() -> int:
         sink = FileFeedbackSink(Path.cwd() / "feedback.log")
 
         interactive_shell(
-            model=args.model,
+            model=resolved_model,
             mcp=mcp,
             tools=tools,
             max_iterations=args.max_iterations,
@@ -415,7 +504,7 @@ def main() -> int:
             max_output_tokens=args.max_output_tokens,
             columns=args.columns,
             show_banner=not args.no_banner and not args.silent,
-            provider=args.provider,
+            provider=resolved_provider,
             orchestrator=orchestrator,
             feedback_sink=sink,
             ntfy_topic=args.ntfy_topic,

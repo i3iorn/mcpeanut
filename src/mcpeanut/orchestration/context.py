@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .models import PlanStep, StepResult
 from .summarize import summarize_text
-from ..logging import get_logger
+from peanut_logging import get_logger
 
 _logger = get_logger("orchestration.context")
 

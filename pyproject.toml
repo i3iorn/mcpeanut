@@ -9,12 +9,32 @@ description = "A tiny MCP CLI agent with a pluggable model provider."
 requires-python = ">=3.10"
 dependencies = [
     "docstring-parser>=0.16",
-    "httpx>=0.27",
     "ollama>=0.4",
+    "peanut-core",
+    "peanut-hooks",
+    "peanut-logging",
+    "peanut-mcp",
+    "peanut-presentation",
+    "peanut-providers",
+    "peanut-repository",
+    "peanut-tools",
     "PyYAML>=6.0",
     "urlps>=1.1.4",
-    "wcwidth>=0.2",
+    "llama-cpp-python>=0.3"
 ]
+
+[tool.uv.workspace]
+members = ["packages/*", "."]
+
+[tool.uv.sources]
+peanut-core = { workspace = true }
+peanut-hooks = { workspace = true }
+peanut-logging = { workspace = true }
+peanut-mcp = { workspace = true }
+peanut-presentation = { workspace = true }
+peanut-providers = { workspace = true }
+peanut-repository = { workspace = true }
+peanut-tools = { workspace = true }
 
 [project.optional-dependencies]
 dev = [
@@ -41,7 +61,18 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src", "tests"]
+pythonpath = [
+    "src",
+    "tests",
+    "packages/peanut-core/src",
+    "packages/peanut-hooks/src",
+    "packages/peanut-logging/src",
+    "packages/peanut-mcp/src",
+    "packages/peanut-presentation/src",
+    "packages/peanut-providers/src",
+    "packages/peanut-repository/src",
+    "packages/peanut-tools/src",
+]
 asyncio_mode = "strict"
 
 [tool.ruff]

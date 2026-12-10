@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mcpeanut.tools import ToolCall, ToolExecutor, ToolRegistry
+from peanut_tools import ToolCall, ToolExecutor, ToolRegistry
 
 from fakes import FakeMCP, tool_def
 

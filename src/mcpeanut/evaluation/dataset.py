@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from mcpeanut.tools import ToolDefinition
-from ..logging import get_logger
+from peanut_tools import ToolDefinition
+from peanut_logging import get_logger
 
 _logger = get_logger("evaluation.dataset")
 

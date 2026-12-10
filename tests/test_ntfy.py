@@ -8,7 +8,7 @@ from mcpeanut.cli.interactive_shell.ntfy import (
     NtfyIO,
     NtfyStopWatcher,
 )
-from mcpeanut.stop import StopRequest
+from peanut_core.stop import StopRequest
 
 
 class FakeStreamResponse:

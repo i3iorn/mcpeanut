@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 import threading
 
-from mcpeanut.stop import StopRequest
+from peanut_core.stop import StopRequest
 
 _POLL_INTERVAL = 0.05
 _WAITING_MSG_DELAY = 2.0

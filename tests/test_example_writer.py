@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from mcpeanut.messages import NeutralToolCall, assistant_message, user_message
+from peanut_core.messages import NeutralToolCall, assistant_message, user_message
 from mcpeanut.orchestration.example_writer import ToolMatcherTrainingWriter
 from mcpeanut.orchestration.models import PlanStep
 

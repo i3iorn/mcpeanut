@@ -3,16 +3,16 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from .models import PlanStep
-from mcpeanut.messages import (
+from peanut_core.messages import (
     ConversationMessage,
     NeutralToolCall,
     tool_result_message,
     user_message,
 )
-from mcpeanut.providers import ProviderClient
-from mcpeanut.runtime_context import with_runtime_context
-from mcpeanut.tools import ToolDefinition
-from ..logging import get_logger
+from peanut_providers import ProviderClient
+from peanut_core.runtime_context import with_runtime_context
+from peanut_tools import ToolDefinition
+from peanut_logging import get_logger
 from mcpeanut.output import output
 
 _TOOL_MATCHER_SYSTEM_PROMPT = """

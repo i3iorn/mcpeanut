@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from typing import List, Optional
 
 from mcpeanut.daemon.ipc import default_socket_path, daemon_is_running, send_request
@@ -61,6 +62,13 @@ def build_task_parser() -> argparse.ArgumentParser:
         action="store_true",
         default=False,
         help="Emit a JSON report instead of human-readable text.",
+    )
+    task_cmd.add_argument(
+        "--wait",
+        action="store_true",
+        default=False,
+        help="Poll task status until it reaches a terminal state "
+        "(COMPLETED or FAILED) before printing details.",
     )
     task_cmd.set_defaults(func=_run_task_get)
 
@@ -118,6 +126,39 @@ def _run_task_get(args: argparse.Namespace) -> int:
             "Daemon is not running. Start it with: mcpeanut daemon start"
         )
         return 2
+
+    # --wait: poll task_status until terminal before printing details.
+    if args.wait:
+        deadline = time.time() + 300.0  # 5 minute cap
+        while time.time() < deadline:
+            time.sleep(2.0)
+            status_resp = send_request(
+                DaemonRequest(
+                    cmd="task_status",
+                    task_id=args.task_id,
+                    workspace=".",
+                    args={"task_id": args.task_id},
+                ),
+                socket_path,
+            )
+            if not status_resp.ok:
+                output.error(
+                    f"Failed to poll status for {args.task_id}: "
+                    f"{status_resp.error}"
+                )
+                return 1
+            status = status_resp.result.get("status")
+            if status in ("completed", "failed"):
+                output.info(
+                    f"Task {args.task_id} reached terminal state: {status}"
+                )
+                break
+        else:
+            output.error(
+                f"Task {args.task_id} did not reach terminal state "
+                f"within 5 minutes."
+            )
+            return 1
 
     request = DaemonRequest(
         cmd="task_get",

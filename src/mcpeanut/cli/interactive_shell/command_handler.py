@@ -4,10 +4,10 @@ import shlex
 
 from .intent_router import classify_intent
 from .commands import CommandResult, COMMAND_REGISTRY, CommandInput
-from mcpeanut.tools import ToolRegistry
-from mcpeanut.providers import ProviderClient
+from peanut_tools import ToolRegistry
+from peanut_providers import ProviderClient
 from mcpeanut.feedback import FeedbackSink
-from mcpeanut.logging import get_logger
+from peanut_logging import get_logger
 from mcpeanut.output import output
 from ..coding_command import run_coding_command
 

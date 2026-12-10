@@ -28,6 +28,7 @@ from .diff_validator import (
     validate_patch,
     validate_task,
 )
+from .protocols import PatchLike, PlanStepLike, TaskLike
 from .accuracy import (
     AccuracyCheckResult,
     AccuracyReport,
@@ -45,6 +46,9 @@ from .accuracy import (
 )
 
 __all__ = [
+    "PatchLike",
+    "PlanStepLike",
+    "TaskLike",
     "DiffValidationCheck",
     "DiffValidationResult",
     "ValidationReport",

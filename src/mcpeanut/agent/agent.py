@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from mcpeanut.logging import get_logger
+from peanut_logging import get_logger
 from mcpeanut.output import output
-from mcpeanut.runtime_context import runtime_context
-from mcpeanut.stop import StopRequest, StopRequested
+from peanut_core.runtime_context import runtime_context
+from peanut_core.stop import StopRequest, StopRequested
 
-from mcpeanut.tools import ToolExecutor
-from mcpeanut.providers import ProviderMessage, ProviderClient
+from peanut_tools import ToolExecutor
+from peanut_providers import ProviderMessage, ProviderClient
 from .config import AgentConfig
 from .loop import AgentLoop
 from .conversation import Conversation

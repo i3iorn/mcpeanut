@@ -5,7 +5,7 @@ import logging
 from mcpeanut.cli.interactive_shell.commands import CommandResult, CommandState
 from mcpeanut.cli.interactive_shell.ntfy import STOP_TOKEN
 from mcpeanut.cli.interactive_shell.session import InteractiveSession
-from mcpeanut.stop import StopRequested, StopRequest
+from peanut_core.stop import StopRequested, StopRequest
 
 
 class FakeMcp:

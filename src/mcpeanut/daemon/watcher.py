@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from typing import Callable, Optional
 
-from mcpeanut.logging import get_logger
+from peanut_logging import get_logger
 
 _logger = get_logger(__name__)
 

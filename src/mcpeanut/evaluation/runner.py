@@ -6,9 +6,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from mcpeanut.messages import user_message
-from mcpeanut.providers import ProviderClient
-from ..logging import get_logger
+from peanut_core.messages import user_message
+from peanut_providers import ProviderClient
+from peanut_logging import get_logger
 from .dataset import EvalCase
 
 _logger = get_logger("evaluation")

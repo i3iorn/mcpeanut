@@ -15,17 +15,29 @@ import signal
 import sys
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Optional
 
-from mcpeanut.coding import CodingEngine, TaskStateStore, NullPatchHandler, TaskStatus
+from mcpeanut.coding import (
+    CodingEngine,
+    NullPatchHandler,
+    TaskStateStore,
+    TaskStatus,
+)
+from mcpeanut.agent import AgentConfig
 from mcpeanut.daemon.alerts import DEFAULT_NTFY_SERVER, DisturbanceAlerter
 from mcpeanut.daemon.ipc import DaemonIPCServer, default_socket_path, send_request
+from mcpeanut.daemon.patch_handler import build_patch_handler
 from mcpeanut.daemon.scheduler import TaskScheduler
 from mcpeanut.daemon.watcher import FileWatcher
-from mcpeanut.logging import get_logger
+from peanut_logging import get_logger
+from peanut_mcp import MCPServerManager
+from peanut_providers import ProviderError
 from mcpeanut.validation import AccuracySuite, validate_task
 from mcpeanut.versioning import VersionStore
+from mcpeanut.config import load_server_configs, get_user_setting
+from peanut_tools import ToolExecutor, ToolRegistry
 
 _logger = get_logger(__name__)
 
@@ -60,6 +72,13 @@ class McPeanutDaemon:
         watch_paths: Optional[list[str]] = None,
         poll_interval: float = 5.0,
         validation_interval: float = 300.0,
+        max_workers: int = 2,
+        servers_file: Optional[str] = None,
+        server: Optional[str] = None,
+        server_args: Optional[list[str]] = None,
+        remote_servers: Optional[list[str]] = None,
+        provider: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> None:
         self.socket_path = socket_path or default_socket_path()
         self.pid_file = pid_file or DEFAULT_PID_FILE
@@ -73,17 +92,31 @@ class McPeanutDaemon:
         self.watch_paths = list(watch_paths or [])
         self.poll_interval = poll_interval
         self.validation_interval = validation_interval
+        self.max_workers = max_workers
+        self.servers_file = servers_file
+        self.server = server
+        self.server_args = list(server_args or [])
+        self.remote_servers = list(remote_servers or [])
+        self.provider = provider
+        self.model = model
 
         self._server: Optional[DaemonIPCServer] = None
         self._server_thread: Optional[threading.Thread] = None
         self._watcher: Optional[FileWatcher] = None
         self._scheduler: Optional[TaskScheduler] = None
         self._alerter: Optional[DisturbanceAlerter] = None
+        self._executor: Optional[ThreadPoolExecutor] = None
+        self._mcp: Optional[object] = None
         self._stop = threading.Event()
         self._engine: Optional[CodingEngine] = None
         self._task_store: Optional[TaskStateStore] = None
         self._version_store: Optional[VersionStore] = None
         self._accuracy_suite: Optional[AccuracySuite] = None
+
+        # Track in-flight task futures so we can report running status
+        # and clean up on shutdown.
+        self._task_futures: dict[str, Future] = {}
+        self._futures_lock = threading.Lock()
 
         # Command dispatch table: cmd string -> handler method
         self._handlers: dict[str, Callable] = {
@@ -179,6 +212,16 @@ class McPeanutDaemon:
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()
+        if self._executor is not None:
+            self._executor.shutdown(wait=True)
+        if self._mcp is not None:
+            try:
+                self._mcp.close()
+            except Exception as exc:  # pragma: no cover - defensive
+                _logger.warning(
+                    "MCP shutdown error (ignored): %s", exc,
+                    extra={"event": "daemon_mcp_shutdown_error"},
+                )
         if self._task_store is not None:
             self._task_store.close()
         self._stop.set()
@@ -189,18 +232,103 @@ class McPeanutDaemon:
     # ------------------------------------------------------------------
 
     def _open_services(self) -> None:
-        """Open the persistent stores and coding engine."""
+        """Open the persistent stores, coding engine, and worker pool.
+
+        When MCP server config and an LLM provider are available, the
+        engine is wired with :class:`McPeanutPatchHandler` so the daemon
+        can perform real agent-driven file edits.  Otherwise it falls
+        back to :class:`NullPatchHandler` (plan-only mode).
+        """
         self._task_store = TaskStateStore(self.db_path)
         self._version_store = VersionStore(self.versions_dir)
         self._accuracy_suite = AccuracySuite(
             enable_regression=False,
             enable_consistency=False,
         )
+
+        # ----------------------------------------------------------
+        # MCP servers + tool registry + tool executor
+        # ----------------------------------------------------------
+        mcp = MCPServerManager()
+        server_configs: list = []
+        if self.servers_file:
+            server_configs.extend(load_server_configs(self.servers_file))
+        elif self.server:
+            from peanut_mcp import StdioServerConfig
+
+            server_configs.append(
+                StdioServerConfig(
+                    name="local",
+                    command=self.server,
+                    args=self.server_args,
+                    cwd=self.workspace,
+                )
+            )
+        else:
+            persisted = get_user_setting("servers-file")
+            if persisted:
+                try:
+                    server_configs.extend(load_server_configs(persisted))
+                except ValueError:
+                    pass
+        for entry in self.remote_servers or []:
+            name, separator, url = entry.partition("=")
+            if separator and name.strip() and url.strip():
+                from peanut_mcp import RemoteServerConfig
+
+                server_configs.append(
+                    RemoteServerConfig(name=name.strip(), url=url.strip())
+                )
+
+        if server_configs:
+            mcp.load_servers(server_configs)
+            mcp.start()
+            tools = ToolRegistry.from_mcp(mcp.list_tools())
+            tool_executor = ToolExecutor(mcp=mcp, registry=tools)
+            self._mcp = mcp
+        else:
+            tool_executor = None
+
+        # ----------------------------------------------------------
+        # LLM provider + patch handler
+        # ----------------------------------------------------------
+        patch_handler = NullPatchHandler()
+        if self.provider and self.model and tool_executor is not None:
+            try:
+                patch_handler = build_patch_handler(
+                    provider_name=self.provider,
+                    model=self.model,
+                    executor=tool_executor,
+                    version_store=self._version_store,
+                    agent_config=AgentConfig(),
+                )
+                _logger.info(
+                    "agent patch handler active",
+                    extra={
+                        "event": "daemon_agent_handler",
+                        "provider": self.provider,
+                        "model": self.model,
+                    },
+                )
+            except ProviderError as exc:
+                _logger.warning(
+                    "could not build agent patch handler, falling back "
+                    "to NullPatchHandler",
+                    extra={
+                        "event": "daemon_agent_handler_fallback",
+                        "error": str(exc),
+                    },
+                )
+
         self._engine = CodingEngine(
             state_store=self._task_store,
-            patch_handler=NullPatchHandler(),
+            patch_handler=patch_handler,
             store=self._version_store,
             accuracy_suite=self._accuracy_suite,
+        )
+        self._executor = ThreadPoolExecutor(
+            max_workers=self.max_workers,
+            thread_name_prefix="mcpeanut-task",
         )
 
     def _recover_incomplete_tasks(self) -> None:
@@ -328,51 +456,82 @@ class McPeanutDaemon:
             return {"error": "prompt is required"}
 
         workspace = args.get("workspace", self.workspace)
-        task_id = request.task_id or args.get("task_id")
-        if not task_id:
-            import uuid
 
-            task_id = f"task_{uuid.uuid4().hex[:12]}"
-
-        if self._task_store is None or self._engine is None:
+        if self._task_store is None or self._executor is None:
             return {"error": "daemon services not initialized"}
 
-        # Create and persist the task, then run it synchronously.
-        from mcpeanut.coding.models import (
-            TaskRequirements,
-            TaskState,
-            TaskStatus,
-        )
+        import time
+        import uuid
+        from mcpeanut.coding import extract_requirements
+        from mcpeanut.coding.models import TaskState, TaskStatus
 
+        task_id = f"task_{uuid.uuid4().hex[:12]}"
+        now = time.time()
+        requirements = extract_requirements(prompt)
         task = TaskState(
             task_id=task_id,
             request=prompt,
             workspace=workspace,
-            requirements=TaskRequirements(
-                desired_outcome=prompt,
-                scope=workspace,
-            ),
+            requirements=requirements,
             status=TaskStatus.CREATED,
+            created_at=now,
+            updated_at=now,
         )
         self._task_store.create_task(task)
 
+        # Submit to the worker pool; returns immediately.
+        future = self._executor.submit(
+            self._run_task_async, task_id, prompt, workspace
+        )
+        with self._futures_lock:
+            self._task_futures[task_id] = future
+
+        return {
+            "task_id": task_id,
+            "status": TaskStatus.CREATED,
+            "workspace": workspace,
+            "created_at": now,
+            "updated_at": now,
+            "patch_count": 0,
+            "finding_count": 0,
+        }
+
+    def _run_task_async(self, task_id: str, prompt: str, workspace: str) -> None:
+        """Worker: run engine.run(task_id) in the pool and track completion."""
         try:
-            result = self._engine.run(task_id)
-            return {
-                "task_id": result.task_id,
-                "status": result.status,
-                "workspace": result.workspace,
-                "created_at": result.created_at,
-                "updated_at": result.updated_at,
-                "patch_count": len(result.patches),
-                "finding_count": len(result.findings),
-            }
+            if self._engine is None:
+                return
+            final_state = self._engine.run(task_id)
+            _logger.info(
+                "task completed",
+                extra={
+                    "event": "task_completed",
+                    "task_id": task_id,
+                    "status": final_state.status,
+                },
+            )
         except Exception as exc:  # noqa: BLE001
             _logger.exception(
                 "task execution failed",
-                extra={"event": "task_execution_error", "task_id": task_id, "error": str(exc)},
+                extra={
+                    "event": "task_execution_error",
+                    "task_id": task_id,
+                    "error": str(exc),
+                },
             )
-            return {"error": str(exc), "task_id": task_id}
+            # Mark the task FAILED if it isn't already terminal.
+            if self._task_store is not None:
+                task = self._task_store.load_task(task_id)
+                if task is not None and task.status not in (
+                    TaskStatus.COMPLETED,
+                    TaskStatus.FAILED,
+                ):
+                    task.status = TaskStatus.FAILED
+                    task.updated_at = time.time()
+                    self._task_store.save_task(task)
+        finally:
+            with self._futures_lock:
+                self._task_futures.pop(task_id, None)
 
     def _handle_validate_task(self, request) -> dict:
         args = request.args or {}
@@ -691,6 +850,13 @@ def run_daemon(
     watch_paths: Optional[list[str]] = None,
     poll_interval: float = 5.0,
     validation_interval: float = 300.0,
+    max_workers: int = 2,
+    servers_file: Optional[str] = None,
+    server: Optional[str] = None,
+    server_args: Optional[list[str]] = None,
+    remote_servers: Optional[list[str]] = None,
+    provider: Optional[str] = None,
+    model: Optional[str] = None,
 ) -> None:
     """Entry point for `mcpeanut daemon`."""
     daemon = McPeanutDaemon(
@@ -704,6 +870,13 @@ def run_daemon(
         watch_paths=watch_paths,
         poll_interval=poll_interval,
         validation_interval=validation_interval,
+        max_workers=max_workers,
+        servers_file=servers_file,
+        server=server,
+        server_args=server_args,
+        remote_servers=remote_servers,
+        provider=provider,
+        model=model,
     )
     daemon.start()
 
@@ -735,6 +908,13 @@ if __name__ == "__main__":
     parser.add_argument("--watch-path", action="append", default=None)
     parser.add_argument("--poll-interval", type=float, default=5.0)
     parser.add_argument("--validation-interval", type=float, default=300.0)
+    parser.add_argument("--max-workers", type=int, default=2)
+    parser.add_argument("--servers-file", default=None)
+    parser.add_argument("--server", default=None)
+    parser.add_argument("--server-arg", action="append", default=None)
+    parser.add_argument("--remote", action="append", default=None)
+    parser.add_argument("--provider", default=None)
+    parser.add_argument("--model", default=None)
     args = parser.parse_args()
     run_daemon(
         socket_path=args.socket,
@@ -747,5 +927,12 @@ if __name__ == "__main__":
         watch_paths=args.watch_path,
         poll_interval=args.poll_interval,
         validation_interval=args.validation_interval,
+        max_workers=args.max_workers,
+        servers_file=args.servers_file,
+        server=args.server,
+        server_args=args.server_args,
+        remote_servers=args.remote,
+        provider=args.provider,
+        model=args.model,
     )
     sys.exit(0)

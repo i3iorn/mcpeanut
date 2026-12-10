@@ -29,9 +29,9 @@ DEFAULT_LOG_FILE = Path("logs/mcpeanut.jsonl")
 
 def _resolve_log_file() -> Path:
     try:
-        from mcpeanut.config import LoggingConfig  # noqa: WPS433
+        from mcpeanut.config import load_logging_config  # noqa: WPS433
 
-        cfg = LoggingConfig()
+        cfg = load_logging_config()
         if cfg.log_file:
             return Path(cfg.log_file)
     except Exception:

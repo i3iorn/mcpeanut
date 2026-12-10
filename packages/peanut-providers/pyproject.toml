@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "peanut-providers"
+version = "0.1.0"
+description = "Model provider clients (Ollama, llama.cpp) behind a neutral protocol."
+requires-python = ">=3.10"
+dependencies = ["peanut-core", "peanut-logging"]
+[project.optional-dependencies]
+ollama = ["ollama>=0.4", "httpx>=0.27"]
+llama_cpp = ["llama-cpp-python>=0.3"]
+
+
+[tool.setuptools.packages.find]
+where = ["src"]

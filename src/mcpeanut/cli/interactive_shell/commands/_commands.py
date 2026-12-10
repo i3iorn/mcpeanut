@@ -209,10 +209,44 @@ tools_command = InteractiveCommand(
 # /model
 # ----------------------------------------------------------------------
 
+def _provider_models(provider) -> list[str]:
+    """Return available models from a provider, handling both property
+    and method styles across provider implementations.
+
+    Returns an empty list if the provider cannot enumerate models
+    (e.g. the Ollama SDK mock used in tests doesn't return model
+    objects with a .model attribute).
+    """
+    try:
+        models = provider.models
+        if callable(models):
+            return models()
+        return list(models)
+    except Exception:  # pragma: no cover - defensive
+        return []
+
+
 def model_fn(command_input: CommandInput) -> CommandResult:
     requested_model = command_input.get("model")
 
     if requested_model:
+        # Validate against available models before switching.
+        available = _provider_models(command_input.provider)
+        if available and requested_model not in available:
+            return CommandResult(
+                handled=True,
+                error=ValueError(
+                    f"Unknown model {requested_model!r} for provider "
+                    f"{command_input.provider.config.provider}. "
+                    f"Available: {', '.join(available)}"
+                ),
+                message=[
+                    f"Unknown model {requested_model!r}. Available: "
+                    f"{', '.join(available)}",
+                    "Usage: /model <model-name>",
+                ],
+            )
+
         # The actual switch happens in InteractiveSession, which
         # holds the AgentRunner this command has no reference to.
         # `state` is how a command asks the session to act on its
@@ -223,7 +257,19 @@ def model_fn(command_input: CommandInput) -> CommandResult:
             state=CommandState(model=requested_model),
         )
 
-    output.info(f"\nModel: {command_input.provider.model}\n")
+    available = _provider_models(command_input.provider)
+    current = command_input.provider.model
+
+    lines = [f"\nModel: {current}\n"]
+    if available:
+        lines.append("Available models:")
+        for m in available:
+            marker = " (current)" if m == current else ""
+            lines.append(f"  {m}{marker}")
+    else:
+        lines.append("(provider does not report available models)")
+
+    output.info("\n".join(lines))
 
     return CommandResult(
         handled=True,

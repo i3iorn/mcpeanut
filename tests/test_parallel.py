@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 
 from mcpeanut.orchestration.parallel import run_parallel
-from mcpeanut.stop import StopRequest
+from peanut_core.stop import StopRequest
 
 
 def test_run_parallel_preserves_input_order():

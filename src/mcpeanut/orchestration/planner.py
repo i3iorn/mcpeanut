@@ -2,17 +2,17 @@ from __future__ import annotations
 
 import json
 
-from mcpeanut.messages import (
+from peanut_core.messages import (
     ConversationMessage,
     assistant_message,
     user_message,
 )
-from mcpeanut.providers import ProviderClient
-from mcpeanut.runtime_context import with_runtime_context
-from mcpeanut.tools import ToolRegistry
+from peanut_providers import ProviderClient
+from peanut_core.runtime_context import with_runtime_context
+from peanut_tools import ToolRegistry
 from ..config import OrchestrationConfig
 from .models import Plan, PlanningError
-from ..logging import get_logger
+from peanut_logging import get_logger
 from mcpeanut.output import output
 
 _PLANNER_SYSTEM_PROMPT = """

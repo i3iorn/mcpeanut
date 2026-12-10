@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from mcpeanut.messages import (
+from peanut_core.messages import (
     ASSISTANT_ROLE,
     SYSTEM_ROLE,
     TOOL_ROLE,

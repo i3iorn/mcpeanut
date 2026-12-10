@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from mcpeanut.config import ServerConfig
+from peanut_mcp import ServerConfig
 from mcpeanut.utils import CanBeLogged
 
 

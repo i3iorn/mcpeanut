@@ -5,9 +5,9 @@ import datetime
 import pytest
 
 from mcpeanut.agent.agent import Agent
-from mcpeanut.messages import ASSISTANT_ROLE, TOOL_ROLE, NeutralToolCall
-from mcpeanut.stop import StopRequest, StopRequested
-from mcpeanut.tools import ToolRegistry, ToolExecutor
+from peanut_core.messages import ASSISTANT_ROLE, TOOL_ROLE, NeutralToolCall
+from peanut_core.stop import StopRequest, StopRequested
+from peanut_tools import ToolRegistry, ToolExecutor
 from mcpeanut.agent.config import AgentConfig
 
 from fakes import FakeMCP, FakeMessage, FakeProvider, StopOnReplyProvider, text_result, tool_def

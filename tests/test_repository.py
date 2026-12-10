@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 
-from mcpeanut.repository import RepositoryIndexer, scan_source_files, detect_language
+from peanut_repository import RepositoryIndexer, scan_source_files, detect_language
 
 
 def _cleanup_db(db_path: Path) -> None:

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from mcpeanut.logging import get_logger
-from mcpeanut.stop import StopRequest
+from peanut_logging import get_logger
+from peanut_core.stop import StopRequest
 
 if TYPE_CHECKING:
     from .agent import Agent

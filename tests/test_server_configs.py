@@ -4,14 +4,10 @@ import json
 
 import pytest
 
-from mcpeanut.config import (
-    RemoteServerConfig,
-    StdioServerConfig,
-    TcpServerConfig,
-    load_server_configs,
-)
-from mcpeanut.mcp_client.client import MCPClient
-from mcpeanut.mcp_client.transport import HttpTransport, StdioTransport, TCPTransport
+from mcpeanut.config import load_server_configs
+from peanut_mcp import RemoteServerConfig, StdioServerConfig, TcpServerConfig
+from peanut_mcp.client import MCPClient
+from peanut_mcp.transport import HttpTransport, StdioTransport, TCPTransport
 
 
 def write_servers_file(tmp_path, servers):

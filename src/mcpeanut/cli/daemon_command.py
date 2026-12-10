@@ -17,7 +17,10 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from mcpeanut.config import DaemonConfig
+from mcpeanut.config import (
+    DaemonConfig,
+    get_user_setting,
+)
 from mcpeanut.daemon import DEFAULT_PID_FILE, is_daemon_running, run_daemon
 from mcpeanut.daemon.ipc import default_socket_path
 from mcpeanut.output import output
@@ -101,6 +104,43 @@ def build_daemon_parser() -> argparse.ArgumentParser:
         "(default: from mcpeanut.yaml daemon.ntfy_server).",
     )
     start.add_argument(
+        "--servers-file",
+        default=None,
+        help="Path to MCP servers JSON config file "
+        "(default: from mcpeanut.yaml or persisted setting).",
+    )
+    start.add_argument(
+        "--server",
+        default=None,
+        help="Command to start a local stdio MCP server.",
+    )
+    start.add_argument(
+        "--server-arg",
+        action="append",
+        default=None,
+        help="Argument to pass to the local MCP server "
+        "(can be specified multiple times, requires --server).",
+    )
+    start.add_argument(
+        "--remote",
+        action="append",
+        default=None,
+        help="Remote MCP server as NAME=URL "
+        "(can be specified multiple times).",
+    )
+    start.add_argument(
+        "--provider",
+        default=None,
+        help="LLM provider name for agent-driven patch application "
+        "(default: from mcpeanut.yaml llm.default).",
+    )
+    start.add_argument(
+        "--model",
+        default=None,
+        help="LLM model name for agent-driven patch application "
+        "(default: from mcpeanut.yaml llm.default).",
+    )
+    start.add_argument(
         "--foreground",
         action="store_true",
         default=False,
@@ -163,6 +203,15 @@ def _run_daemon_start(args: argparse.Namespace) -> int:
     )
     ntfy_topic = args.ntfy_topic or config.ntfy_topic
     ntfy_server = args.ntfy_server or config.ntfy_server
+    servers_file = args.servers_file or get_user_setting("servers-file")
+    provider = (
+        args.provider
+        or get_user_setting("llm.provider")
+    )
+    model = (
+        args.model
+        or get_user_setting("llm.model")
+    )
 
     if args.foreground:
         output.info(f"Starting daemon in foreground on {socket_path}...")
@@ -177,6 +226,12 @@ def _run_daemon_start(args: argparse.Namespace) -> int:
             watch_paths=watch_paths,
             poll_interval=poll_interval,
             validation_interval=validation_interval,
+            servers_file=servers_file,
+            server=args.server,
+            server_args=args.server_args or [],
+            remote_servers=args.remote or [],
+            provider=provider,
+            model=model,
         )
         return 0
 
@@ -205,6 +260,20 @@ def _run_daemon_start(args: argparse.Namespace) -> int:
             cmd += ["--watch-path", p]
     cmd += ["--poll-interval", str(poll_interval)]
     cmd += ["--validation-interval", str(validation_interval)]
+    if servers_file:
+        cmd += ["--servers-file", servers_file]
+    if args.server:
+        cmd += ["--server", args.server]
+    if args.server_args:
+        for a in args.server_args:
+            cmd += ["--server-arg", a]
+    if args.remote:
+        for r in args.remote:
+            cmd += ["--remote", r]
+    if provider:
+        cmd += ["--provider", provider]
+    if model:
+        cmd += ["--model", model]
 
     try:
         if sys.platform == "win32":

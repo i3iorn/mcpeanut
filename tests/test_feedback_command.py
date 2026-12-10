@@ -13,8 +13,8 @@ class RecordingSink:
 
 
 def build_input(**overrides) -> CommandInput:
-    from mcpeanut.providers import create_provider
-    from mcpeanut.providers.settings import ModelSettings
+    from peanut_providers import create_provider
+    from peanut_providers.settings import ModelSettings
 
     defaults = dict(
         prompt="/feedback",

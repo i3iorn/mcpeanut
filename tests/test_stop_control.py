@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from mcpeanut.cli.interactive_shell import stop_control
-from mcpeanut.stop import StopRequest
+from peanut_core.stop import StopRequest
 
 
 def test_watcher_does_nothing_when_stdin_is_not_a_terminal(monkeypatch):

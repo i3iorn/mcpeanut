@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ..mcp_client import MCPToolResult
+from peanut_mcp import MCPToolResult
 from ..utils import CanBeLogged
 
 

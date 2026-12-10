@@ -6,8 +6,8 @@ from .commands import COMMAND_REGISTRY, CommandResult
 from .ntfy import NtfyIO, NtfyStopWatcher, STOP_TOKEN
 from .stop_control import KeyStopWatcher
 from mcpeanut.output import output
-from mcpeanut.stop import StopRequest, StopRequested
-from ...logging import get_logger
+from peanut_core.stop import StopRequest, StopRequested
+from peanut_logging import get_logger
 
 _logger = get_logger(__name__)
 

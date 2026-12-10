@@ -207,3 +207,9 @@ cython_debug/
 # mcpeanut runtime output (see config/mcpeanut.yaml: logging.log_file)
 logs/
 config/mcp_servers.json
+# mcpeanut runtime artifacts
+*.db
+*.db-shm
+*.db-wal
+.mcpeanut_versions/
+*.bak

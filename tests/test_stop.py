@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from mcpeanut.stop import StopRequest, StopRequested
+from peanut_core.stop import StopRequest, StopRequested
 
 
 def test_stop_request_starts_not_requested():

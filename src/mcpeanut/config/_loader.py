@@ -6,7 +6,7 @@ from typing import Any
 
 import yaml
 
-from ..logging import get_logger
+from peanut_logging import get_logger
 
 _logger = get_logger("config.loader")
 

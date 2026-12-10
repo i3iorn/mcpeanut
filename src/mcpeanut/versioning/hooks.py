@@ -6,12 +6,29 @@ user can roll back a hallucinated or destructive change.
 
 from __future__ import annotations
 
-from typing import Optional, TYPE_CHECKING
+from collections.abc import Sequence
+from typing import Any, Optional, Protocol
 
 from mcpeanut.versioning import VersionStore
 
-if TYPE_CHECKING:
-    from mcpeanut.coding.models import TaskState, PlanStep
+
+class StepLike(Protocol):
+    """Structural stand-in for a coding plan step.
+
+    Defined here (rather than imported from mcpeanut.coding) so
+    versioning does not depend on coding — coding depends on
+    versioning, and the reverse edge would be a cycle.
+    """
+
+    step_id: str
+    description: str
+    files: Sequence[str]
+
+
+class TaskLike(Protocol):
+    """Structural stand-in for a coding task state (see StepLike)."""
+
+    _version_ids: list[dict[str, Any]]
 
 
 class VersionedPatchHandler:
@@ -31,7 +48,7 @@ class VersionedPatchHandler:
         self.store = store or VersionStore()
         self.project_root = project_root or "."
 
-    def apply(self, task_state: TaskState, step: PlanStep):
+    def apply(self, task_state: TaskLike, step: StepLike):
         """Snapshot the step's files, then delegate to the wrapped handler.
 
         The version id is stored on the returned PatchRecord's diff
@@ -61,7 +78,7 @@ class VersionedPatchHandler:
 
 
 def rollback_step(
-    task_state: TaskState,
+    task_state: TaskLike,
     step_id: str,
     store: Optional[VersionStore] = None,
     project_root: str | None = None,
@@ -87,7 +104,7 @@ def rollback_step(
 
 
 def rollback_all(
-    task_state: TaskState,
+    task_state: TaskLike,
     store: Optional[VersionStore] = None,
     project_root: str | None = None,
 ) -> list[str]:

@@ -5,10 +5,10 @@ import argparse
 from .interactive_shell.ntfy import DEFAULT_NTFY_SERVER
 from ..config import DEFAULT_MODEL, DEFAULT_MAX_ITERATIONS, \
     CLI_COLUMNS, DEFAULT_PROVIDER, DEFAULT_CONTEXT_LENGTH, \
-    DEFAULT_MAX_OUTPUT_TOKENS, LoggingConfig, OrchestrationConfig, STOP_KEY
+    DEFAULT_MAX_OUTPUT_TOKENS, OrchestrationConfig, STOP_KEY, load_logging_config
 
 _DEFAULT_ORCHESTRATION = OrchestrationConfig()
-_DEFAULT_LOGGING = LoggingConfig()
+_DEFAULT_LOGGING = load_logging_config()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -261,6 +261,13 @@ def _add_model_arguments(
             f"Model name, as the selected --provider spells it "
             f"(default: {DEFAULT_MODEL})"
         ),
+    )
+
+    parser.add_argument(
+        "--list-models",
+        action="store_true",
+        default=False,
+        help="List available models for the selected provider and exit.",
     )
 
 

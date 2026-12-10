@@ -13,12 +13,16 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from mcpeanut.coding import CodingEngine, NullPatchHandler, TaskStateStore
+from mcpeanut.coding import (
+    NullPatchHandler,
+    TaskStateStore,
+    execute_task,
+)
 from mcpeanut.coding.error_guards import check_python_syntax
 from mcpeanut.coding.models import TaskStatus
-from mcpeanut.logging import get_logger
+from peanut_logging import get_logger
 from mcpeanut.output import output
-from mcpeanut.repository import RepositoryIndexer
+from peanut_repository import RepositoryIndexer
 from mcpeanut.validation import DiffValidationCheck
 from mcpeanut.verification import (
     VerificationEngine,
@@ -88,6 +92,20 @@ def build_coding_parser() -> argparse.ArgumentParser:
         default=None,
         help="Stop after N investigation findings.",
     )
+    parser.add_argument(
+        "--wait",
+        action="store_true",
+        default=False,
+        help="When the daemon is running, block until the task reaches "
+        "a terminal state (COMPLETED or FAILED). Default: return the "
+        "task id immediately (--nowait behavior).",
+    )
+    parser.add_argument(
+        "--nowait",
+        action="store_true",
+        default=False,
+        help=argparse.SUPPRESS,
+    )
     return parser
 
 
@@ -122,24 +140,17 @@ def run_coding_command(argv: List[str]) -> int:
         verification_engine = VerificationEngine(runner=runner)
 
     # ---------------------------------------------------
-    # 2. Create and run the CodingEngine
+    # 2. Create and run the CodingEngine (shared core logic)
     # ---------------------------------------------------
     try:
-        engine = CodingEngine(
+        final_state = execute_task(
+            prompt=args.request,
+            workspace=str(workspace),
             state_store=store,
+            version_store=version_store,
             patch_handler=NullPatchHandler(),
             max_plan_steps=args.max_steps,
-        )
-
-        task = engine.start_task(
-            request=args.request,
-            workspace=str(workspace),
-        )
-
-        final_state = engine.run(
-            task.task_id,
             indexer=indexer,
-            plan_builder=None,  # use default deterministic builder
             max_findings=args.max_findings,
         )
 

@@ -2,15 +2,10 @@ from __future__ import annotations
 
 import argparse
 
-from ..config import (
-    LoggingConfig,
-    RemoteServerConfig,
-    ServerConfig,
-    StdioServerConfig,
-    get_user_setting,
-    load_server_configs,
-)
-from mcpeanut.logging import get_logger
+from peanut_logging import LoggingConfig, get_logger
+from peanut_mcp import RemoteServerConfig, ServerConfig, StdioServerConfig
+
+from ..config import get_user_setting, load_server_configs
 from ..orchestration import OrchestrationConfig
 
 _logger = get_logger("cli")

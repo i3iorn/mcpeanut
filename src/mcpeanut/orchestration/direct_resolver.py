@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 
-from mcpeanut.tools import ToolCall, ToolDefinition
+from peanut_tools import ToolCall, ToolDefinition
 
 _MAX_TOOL_NAME = 200
 

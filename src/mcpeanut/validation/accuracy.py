@@ -20,8 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence
 
-from mcpeanut.coding.models import PatchRecord, PlanStep
-from mcpeanut.coding.error_guards import check_python_syntax
+from mcpeanut.validation.protocols import PatchLike, PlanStepLike
+from mcpeanut.validation.syntax import check_python_syntax
 from mcpeanut.validation import (
     validate_patch,
 )
@@ -71,7 +71,7 @@ class AccuracyReport:
 
 
 def check_success_criteria(
-    step: PlanStep,
+    step: PlanStepLike,
     *,
     original: str,
     modified: str,
@@ -194,7 +194,7 @@ def run_tests(
 
 
 def check_citation_grounding(
-    step: PlanStep,
+    step: PlanStepLike,
     *,
     original: str,
     path: str,
@@ -251,9 +251,9 @@ def check_citation_grounding(
 
 
 def check_scope_containment(
-    patch: PatchRecord,
+    patch: PatchLike,
     *,
-    step: PlanStep,
+    step: PlanStepLike,
 ) -> AccuracyCheckResult:
     """Verify the patch only touches files listed in ``step.files``."""
     touched = {patch.path} if patch.path else set()
@@ -559,7 +559,7 @@ def check_lint_typecheck(
 
 
 def check_diff_validation(
-    patch: PatchRecord,
+    patch: PatchLike,
     *,
     original: str,
     modified: str,
@@ -615,8 +615,8 @@ class AccuracySuite:
     def check_step(
         self,
         *,
-        step: PlanStep,
-        patch: PatchRecord,
+        step: PlanStepLike,
+        patch: PatchLike,
         original: str,
         modified: str,
         path: Optional[str] = None,

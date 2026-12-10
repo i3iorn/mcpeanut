@@ -3,7 +3,7 @@ from pathlib import Path
 
 from .record import FeedbackRecord
 from .sink import FeedbackSink
-from ..logging import get_logger
+from peanut_logging import get_logger
 
 _logger = get_logger("feedback.file_sink")
 

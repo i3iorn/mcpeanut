@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Sequence
+from typing import Any
 
 from .layout import Box
 from .text import TerminalText
@@ -9,6 +11,76 @@ from .types import Command, Tool
 
 
 _THINK_BLOCK_RE = re.compile(r"<think>(.*?)</think>", re.IGNORECASE | re.DOTALL)
+
+# A JSON span shorter than this is ordinary prose that happens to
+# contain braces, not a payload worth restructuring.
+_JSON_MIN_CHARS = 80
+# Failed raw_decode attempts before giving up on a message, so a
+# brace-heavy code dump cannot turn extraction quadratic.
+_JSON_MAX_ATTEMPTS = 8
+_DESCRIPTION_MAX_CHARS = 72
+
+
+def _extract_json(text: str) -> tuple[str, Any, str] | None:
+    """Split ``text`` around its first substantial JSON value.
+
+    Returns ``(prefix, value, suffix)`` for the first ``{``/``[``
+    span that parses as JSON and spans at least
+    ``_JSON_MIN_CHARS``, or ``None`` when the message carries no
+    such payload (the overwhelmingly common case).
+    """
+
+    decoder = json.JSONDecoder()
+    attempts = 0
+
+    for index, char in enumerate(text):
+        if char not in "{[":
+            continue
+
+        attempts += 1
+        if attempts > _JSON_MAX_ATTEMPTS:
+            return None
+
+        try:
+            value, end = decoder.raw_decode(text[index:])
+        except json.JSONDecodeError:
+            continue
+
+        if end >= _JSON_MIN_CHARS:
+            return text[:index], value, text[index + end:]
+
+    return None
+
+
+def _render_json_lines(value: Any) -> list[str]:
+    """Render a decoded JSON value as scannable lines.
+
+    A list of named objects (the shape of every tool/manifest
+    listing) becomes one truncated line per item instead of a
+    pretty-printed tree hundreds of lines tall; anything else is
+    ordinary indent-2 JSON.
+    """
+
+    if (
+        isinstance(value, list)
+        and value
+        and all(isinstance(item, dict) and "name" in item for item in value)
+    ):
+        lines = [f"[{len(value)} items]"]
+
+        for item in value:
+            description = " ".join(str(item.get("description") or "").split())
+            if len(description) > _DESCRIPTION_MAX_CHARS:
+                cut = description[: _DESCRIPTION_MAX_CHARS - 1]
+                if " " in cut:
+                    cut = cut.rsplit(" ", 1)[0]
+                description = cut.rstrip() + "…"
+            suffix = f" — {description}" if description else ""
+            lines.append(f"- {item['name']}{suffix}")
+
+        return lines
+
+    return json.dumps(value, indent=2, ensure_ascii=False).splitlines()
 
 
 def _split_thinking(text: str) -> tuple[list[str], str]:
@@ -97,6 +169,7 @@ class PeanutWidgets:
         model: str,
         tools: Sequence[Tool],
         width: int,
+        provider: str | None = None,
         context_length: int | None = None,
         max_output_tokens: int | None = None,
         commands: Sequence[str] = (),
@@ -107,12 +180,16 @@ class PeanutWidgets:
             "",
             self.text.center("MCPeanut", inner),
             self.text.center(
-                "Tiny Ollama + MCP runner",
+                f"Tiny {provider} + MCP runner" if provider else "Tiny Ollama + MCP runner",
                 inner,
             ),
             "",
-            f"Model       {model}",
         ]
+
+        if provider:
+            lines.append(f"Provider    {provider}")
+
+        lines.append(f"Model       {model}")
 
         if context_length is not None:
             lines.append(
@@ -132,12 +209,20 @@ class PeanutWidgets:
             ]
         )
 
-        if commands:
-            lines.append(
-                "Commands: " + "  ".join(commands)
-            )
-
         lines = self._wrap_lines(lines, inner)
+
+        if commands:
+            # Wrapped continuations align under the first command
+            # rather than restarting flush at the box edge, where a
+            # mid-list break reads as a separate unlabeled row.
+            label = "Commands: "
+            lines.extend(
+                self.text.wrap(
+                    label + "  ".join(commands),
+                    inner,
+                    subsequent_indent=" " * len(label),
+                )
+            )
 
         return "\n".join(
             self.box.render(
@@ -237,6 +322,87 @@ class PeanutWidgets:
                 title="Commands",
             )
         )
+
+    def verbose(
+        self,
+        message: str,
+        *,
+        level: int,
+        width: int,
+        max_lines: int = 32,
+    ) -> str:
+        """Render one diagnostic (``-v``) message.
+
+        The marker encodes the level (``v``/``vv``/``vvv``, right-
+        justified in a 3-char field) and every line — including
+        wrapped continuations and later physical lines of a
+        multi-line message — is hung under the message text, so a
+        block of verbose output stays scannable instead of bleeding
+        edge to edge like a raw ``print`` would.
+
+        A substantial JSON payload embedded in the message (the
+        planner/tool listings are the usual source) is restructured
+        before wrapping — named-item lists become one line per item,
+        other values become indent-2 JSON — and the whole block is
+        elided past ``max_lines`` with a count of what was dropped,
+        so one prompt dump cannot bury the rest of the transcript.
+
+        The message is stripped of terminal control sequences first:
+        callers interpolate tool results, arguments, and context
+        text that originate outside our control, exactly like
+        :meth:`response` treats the model's answer.
+        """
+
+        marker = ("v" * max(0, level)).rjust(3)
+        gutter = marker + " "
+        indent = " " * len(gutter)
+
+        cleaned = self.text.strip_ansi(message)
+
+        extracted = _extract_json(cleaned)
+        if extracted is not None:
+            prefix, value, suffix = extracted
+            parts: list[str] = []
+            head = prefix.rstrip()
+            if head:
+                parts.append(head)
+            parts.extend(_render_json_lines(value))
+            tail = suffix.strip()
+            if tail:
+                parts.append(tail)
+            cleaned = "\n".join(parts)
+
+        lines = self.text.wrap(
+            cleaned,
+            max(1, width - len(gutter)),
+            indent=indent,
+            subsequent_indent=indent,
+        )
+
+        if lines:
+            first = lines[0]
+            content = first[len(indent):] if first.startswith(indent) else first
+            lines[0] = (gutter + content).rstrip() if not content else gutter + content
+
+        # A single unbreakable token (hash, URL, base64) survives
+        # wrapping longer than the terminal; cut it explicitly.
+        if width > 1:
+            lines = [
+                line
+                if self.text.width(line) <= width
+                else self.text.truncate(line, width - 1) + "…"
+                for line in lines
+            ]
+
+        if max_lines > 0 and len(lines) > max_lines:
+            dropped = lines[max_lines - 1:]
+            hidden_chars = sum(self.text.width(line) for line in dropped)
+            lines = lines[: max_lines - 1] + [
+                indent
+                + f"… elided {len(dropped)} line(s) (~{hidden_chars} chars)"
+            ]
+
+        return "\n".join(lines)
 
     def feedback_prompt(self, *, width: int, tags: Sequence[str] | None = None) -> str:
         lines = ["Rate: <rating> [#tag ...]  (Ctrl+C = skip)"]

@@ -9,9 +9,12 @@ workflow to unwind.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
+import shutil
 import sys
 import threading
+from collections.abc import Iterator
 
 
 class Spinner:
@@ -54,18 +57,76 @@ class Spinner:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        # Depth-counted so nested suspends (or a suspend from inside
+        # an already-suspended write) compose: the animation only
+        # resumes once the outermost resume() runs.
+        self._suspend_depth = 0
 
     @property
     def _out(self):
         return self._stream if self._stream is not None else sys.stderr
-
     def update(self, message: str) -> None:
         """Swap the displayed message on the next animation frame.
 
         Safe to call from any thread.
         """
+
         with self._lock:
             self.message = message
+
+    def suspend(self) -> None:
+        """Stop animating and clear the spinner line.
+
+        Call this around any other output written to the same
+        stream: the spinner redraws with carriage returns and no
+        newline, so output emitted while it runs is glued onto the
+        spinner's line (``⠋ Working...  v some log line``) and the
+        next frame overwrites part of it. Suspending clears the
+        line under the same lock the animation thread writes with,
+        so the two can never interleave mid-write. Safe to call
+        from any thread, and nestable.
+        """
+
+        with self._lock:
+            self._suspend_depth += 1
+            if self._suspend_depth == 1:
+                self._clear_locked()
+
+    def resume(self) -> None:
+        """End a :meth:`suspend` and redraw the spinner.
+
+        The outermost resume redraws the current frame immediately
+        so the line reappears without waiting for the next tick.
+        """
+
+        with self._lock:
+            if self._suspend_depth > 0:
+                self._suspend_depth -= 1
+            if self._suspend_depth == 0 and self._thread is not None:
+                self._draw_locked(self._current_frame())
+
+    @contextlib.contextmanager
+    def paused(self) -> Iterator["Spinner"]:
+        """Context manager form of suspend/resume."""
+
+        self.suspend()
+        try:
+            yield self
+        finally:
+            self.resume()
+
+    def print(self, text: str = "") -> None:
+        """Print a line above the spinner, then redraw it.
+
+        Convenience wrapper for the common case: suspend, write one
+        block to the spinner's stream, resume.
+        """
+
+        with self.paused():
+            try:
+                print(text, file=self._out)
+            except (OSError, BrokenPipeError, UnicodeEncodeError):
+                pass
 
     def __enter__(self) -> "Spinner":
         self.start()
@@ -102,19 +163,40 @@ class Spinner:
                 break
 
             with self._lock:
-                message = self.message
-
-            try:
-                self._out.write(f"\r{frame} {message}...")
-                self._out.flush()
-            except (OSError, BrokenPipeError):
-                # Stream closed (background daemon, no TTY): stop
-                # animating rather than crashing a watcher thread.
-                break
+                self._current_frame_value = frame
+                if self._suspend_depth == 0 and not self._draw_locked(frame):
+                    # Stream closed (background daemon, no TTY): stop
+                    # animating rather than crashing a watcher thread.
+                    return
 
             self._stop.wait(self.interval)
 
+    def _current_frame(self) -> str:
+        return getattr(self, "_current_frame_value", self.FRAMES[0])
+
+    def _draw_locked(self, frame: str) -> bool:
+        """Write one animation frame. Caller must hold ``_lock``."""
+
+        text = f"{frame} {self.message}..."
+        # A frame wider than the terminal wraps onto a second line,
+        # and the next \r redraw then scrolls instead of overwriting.
+        columns = shutil.get_terminal_size(fallback=(80, 24)).columns
+        budget = max(10, columns - 1)
+        if len(text) > budget:
+            text = text[: budget - 3] + "..."
+
+        try:
+            self._out.write(f"\r{text}")
+            self._out.flush()
+        except (OSError, BrokenPipeError):
+            return False
+        return True
+
     def _clear(self) -> None:
+        with self._lock:
+            self._clear_locked()
+
+    def _clear_locked(self) -> None:
         try:
             self._out.write("\r\033[2K")
             self._out.flush()

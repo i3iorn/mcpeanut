@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 
 from peanut_core.messages import tool_result_message, user_message
+from peanut_mcp import MCPToolResult
 from peanut_tools import ToolCall, ToolExecutor, ToolRegistry
 from ..config import OrchestrationConfig
 from peanut_logging import get_logger
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 from .context import RunContext
 from .example_writer import ToolMatcherTrainingWriter
 from .models import PlanStep, StepAttempt, StepResult, ToolCallProposal
@@ -121,7 +122,7 @@ class StepExecutor:
             available_tools = tuple(self.tools)
 
             try:
-                raw_call = self.tool_matcher.propose(
+                raw_call, response_text = self.tool_matcher.propose_with_text(
                     step,
                     available_tools,
                     messages,
@@ -174,6 +175,54 @@ class StepExecutor:
             # No tool call proposed
             # ------------------------------------------------------------
             if raw_call is None:
+                # --------------------------------------------------
+                # Answered in prose: step complete, no tool needed
+                # --------------------------------------------------
+                # Not every step needs a tool — "acknowledge the
+                # greeting" is the plain case. The matcher asks for
+                # a tool call, but when the model instead answers
+                # directly, that text is the step's outcome; forcing
+                # a tool call here made such steps burn their whole
+                # retry budget (and, with an empty registry, demanded
+                # one of "the available tools: " — an empty list —
+                # three times before failing). Prose completes the
+                # step only when the planner marked it requires_tool
+                # false, or when no tool could be called anyway;
+                # a tool-intended step still gets the correction
+                # loop below naming the available tools.
+                if response_text.strip() and (
+                    not step.requires_tool or not known_tool_names
+                ):
+                    result = MCPToolResult(
+                        content=[{"type": "text", "text": response_text}],
+                    )
+                    attempts.append(
+                        StepAttempt(attempt_number, None, (), result, None)
+                    )
+
+                    output.verbosity(
+                        1,
+                        f"Step '{step.step_id}': answered directly (no tool call).",
+                    )
+
+                    logger.info(
+                        "Step finished.",
+                        extra={
+                            "event": "step_result",
+                            "step_id": step.step_id,
+                            "success": True,
+                            "attempts": len(attempts),
+                            "final_correct_answer": response_text[:500],
+                        },
+                    )
+
+                    return StepResult(
+                        step=step,
+                        success=True,
+                        attempts=tuple(attempts),
+                        result=result,
+                    )
+
                 error = "The model did not propose a tool call."
 
                 logger.warning(
@@ -200,8 +249,10 @@ class StepExecutor:
                 # retry loop.
                 messages.append(
                     user_message(
-                        "You must call one of the available tools: "
-                        f"{', '.join(sorted(known_tool_names))}. Try again."
+                        "Your previous reply was plain text, not a "
+                        "tool call. Reply now with a native tool "
+                        "call to exactly one of these tools: "
+                        f"{', '.join(sorted(known_tool_names))}."
                     )
                 )
 

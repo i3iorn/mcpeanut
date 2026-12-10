@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from peanut_logging import get_logger
-from mcpeanut.output import output
+from mcpeanut.console.output import output
 from peanut_core.runtime_context import runtime_context
 from peanut_core.stop import StopRequest, StopRequested
 
@@ -67,6 +67,31 @@ class Agent:
             executor=self.executor,
             loop_class=self._loop_class,
         )
+
+    def with_new_provider(self, provider_client: ProviderClient) -> Agent:
+        """Return a copy of this agent talking to a different provider client.
+
+        The caller builds the client (``create_provider`` with the
+        current provider's settings, adjusted as needed); this only
+        carries over the executor, config, and runner-loop class so
+        the conversation can be preserved by the caller exactly as
+        with :meth:`with_new_model`.
+        """
+
+        return Agent(
+            provider_client,
+            config=self.config,
+            executor=self.executor,
+            loop_class=self._loop_class,
+        )
+
+    def get_provider_name(self) -> str:
+        """Return the name of the provider serving this agent."""
+
+        name = getattr(self.provider, "provider_name", None)
+        if isinstance(name, str) and name:
+            return name
+        return type(self.provider).__name__
 
     def get_model_name(self) -> str:
         """Return the configured model name."""

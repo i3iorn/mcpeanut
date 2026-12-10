@@ -398,10 +398,15 @@ def test_session_context_reaches_the_planners_first_message():
         "Assistant: Paris",
     )
 
-    planner_prompt = orchestrator.planner_client.calls[0].messages[-1]["content"]
+    # String session context arrives as its own delimited history
+    # message; the current request is the last message, verbatim —
+    # the two are never blended into one string again.
+    planner_messages = orchestrator.planner_client.calls[0].messages
+    planner_prompt = "\n".join(m["content"] for m in planner_messages)
 
     assert "what is the capital of France" in planner_prompt
-    assert "and its population?" in planner_prompt
+    assert "<session_history>" in planner_messages[0]["content"]
+    assert planner_messages[-1]["content"] == "and its population?"
 
 
 def test_replan_context_includes_completed_steps_and_full_attempt_history():
@@ -712,8 +717,10 @@ def test_the_tool_matcher_sees_the_users_original_request():
     matcher_prompt = orchestrator.tool_matcher_client.calls[0].messages[0]["content"]
 
     assert prompt in matcher_prompt
-    # The step must still be the instruction, not the whole request.
-    assert "Step: look at the file" in matcher_prompt
+    # The step must still be the instruction, not the whole request:
+    # sources are delimited blocks, step last.
+    assert f"<overall_user_request>\n{prompt}\n</overall_user_request>" in matcher_prompt
+    assert "<current_step>\nlook at the file\n</current_step>" in matcher_prompt
 
 
 def test_the_step_stays_the_last_thing_the_matcher_reads():
@@ -732,8 +739,8 @@ def test_the_step_stays_the_last_thing_the_matcher_reads():
     content = messages[0]["content"]
 
     assert content.index("the original request") < content.index("prior steps")
-    assert content.index("prior steps") < content.index("Step: do the step")
-    assert content.rstrip().endswith("Step: do the step")
+    assert content.index("prior steps") < content.index("<current_step>")
+    assert content.rstrip().endswith("</current_step>")
 
 
 # ======================================================================
@@ -802,3 +809,120 @@ def test_stop_during_step_execution_prevents_synthesis():
     assert result.stopped
     assert "search ran" in result.answer
     assert len(result.step_results) == 1
+
+
+def test_identical_stage_settings_share_one_provider_client(monkeypatch):
+    """Startup regression: with llama.cpp, the agent plus three
+    identically-configured stage clients loaded the GGUF four times
+    (four rounds of kv-cache stderr noise). Stages resolving to the
+    same provider/model/limits must share one client; a stage with
+    its own model still gets its own."""
+
+    from types import SimpleNamespace
+
+    created = []
+
+    def fake_create(provider, settings):
+        created.append((provider, settings.model))
+        return SimpleNamespace(provider_name=provider, model=settings.model)
+
+    monkeypatch.setattr(
+        "mcpeanut.orchestration.stages.create_provider", fake_create
+    )
+
+    config = OrchestrationConfig(
+        planner_model="", tool_matcher_model="", synthesizer_model=""
+    )
+    orchestrator = Orchestrator(
+        default_model="m",
+        mcp=FakeMCP(),
+        tools=ToolRegistry(),
+        config=config,
+        provider="ollama",
+        context_length=1024,
+        max_output_tokens=512,
+    )
+
+    assert created == [("ollama", "m")]
+    assert (
+        orchestrator.planner.provider
+        is orchestrator.tool_matcher.provider
+        is orchestrator.synthesizer.provider
+    )
+
+    # A stage pinned to its own model breaks the sharing for itself only.
+    created.clear()
+    config = OrchestrationConfig(
+        planner_model="", tool_matcher_model="", synthesizer_model="other"
+    )
+    orchestrator = Orchestrator(
+        default_model="m",
+        mcp=FakeMCP(),
+        tools=ToolRegistry(),
+        config=config,
+        provider="ollama",
+        context_length=1024,
+        max_output_tokens=512,
+    )
+
+    assert created == [("ollama", "m"), ("ollama", "other")]
+    assert orchestrator.planner.provider is orchestrator.tool_matcher.provider
+    assert orchestrator.synthesizer.provider is not orchestrator.planner.provider
+
+
+def test_switch_stage_models_rebuilds_all_stages_on_the_new_provider(
+    monkeypatch,
+):
+    """Interactive /model and /provider switches repoint the
+    orchestrator stages (previously impossible: switching was
+    refused in orchestrated mode). Stages keep their resolved
+    limits and still share one client when settings match."""
+
+    from types import SimpleNamespace
+
+    created = []
+
+    def fake_create(provider, settings):
+        created.append(
+            (
+                provider,
+                settings.model,
+                settings.context_length,
+                settings.max_output_tokens,
+            )
+        )
+        return SimpleNamespace(provider_name=provider, model=settings.model)
+
+    monkeypatch.setattr(
+        "mcpeanut.orchestration.stages.create_provider", fake_create
+    )
+
+    config = OrchestrationConfig(
+        planner_model="", tool_matcher_model="", synthesizer_model=""
+    )
+    orchestrator = Orchestrator(
+        default_model="m",
+        mcp=FakeMCP(),
+        tools=ToolRegistry(),
+        config=config,
+        provider="ollama",
+        context_length=1024,
+        max_output_tokens=512,
+    )
+    assert created == [("ollama", "m", 1024, 512)]
+
+    orchestrator.switch_stage_models("llama.cpp", "model.gguf")
+
+    assert created[-1] == ("llama.cpp", "model.gguf", 1024, 512)
+    assert (
+        orchestrator.planner.provider
+        is orchestrator.tool_matcher.provider
+        is orchestrator.synthesizer.provider
+    )
+    assert orchestrator.planner.provider.provider_name == "llama.cpp"
+    assert orchestrator.planner.provider.model == "model.gguf"
+    assert orchestrator.provider == "llama.cpp"
+    # The *_client accessors used across the pipeline see the swap.
+    assert orchestrator.planner_client is orchestrator.planner.provider
+    assert orchestrator.tool_matcher_client is orchestrator.tool_matcher.provider
+    assert orchestrator.synthesizer_client is orchestrator.synthesizer.provider

@@ -50,6 +50,12 @@ class PlanStep:
     step_id: str
     description: str
     depends_on: tuple[str, ...] = ()
+    # False for steps accomplished by answering rather than by
+    # calling a tool ("acknowledge the greeting", "summarize the
+    # previous result"). Defaults True: a step is presumed to need
+    # its tool unless the planner says otherwise, so plans written
+    # before this field existed keep the tool-demanding behavior.
+    requires_tool: bool = True
 
     @classmethod
     def from_raw(cls, raw: Any, *, index: int) -> "PlanStep":
@@ -85,10 +91,21 @@ class PlanStep:
             str(dep) for dep in depends_on_raw
         )
 
+        requires_tool_raw = raw.get("requires_tool", True)
+        if isinstance(requires_tool_raw, bool):
+            requires_tool = requires_tool_raw
+        else:
+            requires_tool = str(requires_tool_raw).strip().lower() not in {
+                "false",
+                "no",
+                "0",
+            }
+
         return cls(
             step_id=step_id.strip(),
             description=description.strip(),
             depends_on=depends_on,
+            requires_tool=requires_tool,
         )
 
 

@@ -57,3 +57,40 @@ def test_a_single_tool_call_needs_no_acknowledgment_message():
     )
 
     assert not [m for m in messages if m["role"] == "tool"]
+
+
+def test_propose_with_text_surfaces_a_prose_reply():
+    """A reply with no tool call returns (None, content) so the step
+    executor can complete a no-tool step with the model's words
+    instead of demanding a tool call it does not need."""
+
+    provider = FakeProvider([FakeMessage(content="Hello! How can I help?")])
+    matcher = ToolMatcher(provider)
+
+    step = PlanStep(step_id="1", description="Acknowledge the greeting.")
+    messages = matcher.initial_messages(step, context_text="")
+
+    call, text = matcher.propose_with_text(
+        step,
+        (tool_def("search"),),
+        messages,
+        attempt=1,
+        available_tool_names=["search"],
+    )
+
+    assert call is None
+    assert text == "Hello! How can I help?"
+
+    # The compat wrapper keeps the original contract.
+    provider2 = FakeProvider([FakeMessage(content="hi")])
+    messages2 = matcher.initial_messages(step, context_text="")
+    assert (
+        ToolMatcher(provider2).propose(
+            step,
+            (tool_def("search"),),
+            messages2,
+            attempt=1,
+            available_tool_names=["search"],
+        )
+        is None
+    )

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .models import PlanStep, StepResult
+from .prompt_blocks import delimited_block, result_tool_name
 from .summarize import summarize_text
 from peanut_logging import get_logger
 
@@ -77,9 +78,15 @@ class RunContext:
         Build the "previous step output" text injected into a
         dependent step's tool-matcher prompt.
 
-        Example: "Step: check if the number is prime. Context:
-        previous step rolled a 14." — this method builds the
-        Context half.
+        Each prior result is a ``<step>`` block attributed with
+        its id, the tool that produced it, its status, and its
+        description, all inside one ``<prior_step_results>``
+        wrapper. The attribution is the point: previously these
+        rendered as unattributed ``- Step 'x': {output}`` lines
+        (and, for non-dependencies, by description instead of id),
+        so the matcher received tool output with no visible
+        source — the exact ambiguity that makes a small model
+        treat a tool's returned text as something the user said.
         """
 
         # Always provide context when it can matter: either the
@@ -94,24 +101,18 @@ class RunContext:
         if not step.depends_on and not previous_results:
             return ""
 
-        lines: list[str] = []
+        blocks: list[str] = []
 
-        # Include dependency results first, then any other completed
-        # results from this generation so the matcher always sees
-        # useful state where it can matter.
-        dep_ids = set(step.depends_on)
-        for dep_id in step.depends_on:
-
-            dep_result = self._results.get((generation, dep_id))
-
+        def render_block(step_id: str, dep_result: StepResult | None) -> str:
             if dep_result is None:
                 # Should not happen if the caller only runs
                 # steps whose dependencies are already complete,
                 # but degrade gracefully rather than crash.
-                lines.append(
-                    f"- Step '{dep_id}': (no result available)"
+                return delimited_block(
+                    "step",
+                    "(no result available)",
+                    attrs={"id": step_id, "status": "missing"},
                 )
-                continue
 
             raw_text = dep_result.text.strip()
             text = summarize_text(raw_text, max_chars=max_chars)
@@ -129,20 +130,28 @@ class RunContext:
 
             status = "succeeded" if dep_result.success else "failed"
 
-            lines.append(
-                f"- Step '{dep_id}' ({status}): {text or '(empty output)'}"
+            return delimited_block(
+                "step",
+                text or "(empty output)",
+                attrs={
+                    "id": step_id,
+                    "tool": result_tool_name(dep_result),
+                    "status": status,
+                    "description": dep_result.step.description,
+                },
             )
 
-        # Include other completed steps from this generation so
-        # the matcher always sees useful run state.
+        # Include dependency results first, then any other completed
+        # results from this generation so the matcher always sees
+        # useful state where it can matter.
+        dep_ids = set(step.depends_on)
+        for dep_id in step.depends_on:
+            blocks.append(
+                render_block(dep_id, self._results.get((generation, dep_id)))
+            )
+
         for sid, res in previous_results:
-            if sid in dep_ids:
-                continue
-            raw_text = res.text.strip()
-            summarized = summarize_text(raw_text, max_chars=max_chars)
-            status = "succeeded" if res.success else "failed"
-            lines.append(
-                f"- Step '{res.step.description}' ({status}): {summarized or '(empty output)'}"
-            )
+            if sid not in dep_ids:
+                blocks.append(render_block(sid, res))
 
-        return "Context from prior steps:\n" + "\n".join(lines)
+        return delimited_block("prior_step_results", "\n".join(blocks))

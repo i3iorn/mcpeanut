@@ -151,6 +151,10 @@ class ToolRunner:
         than aborted.
         """
 
+        tool_call, validation_error = self._validate_and_coerce(tool_call)
+        if validation_error is not None:
+            return validation_error
+
         _logger.debug(
             "Calling tool.",
             extra={
@@ -192,3 +196,80 @@ class ToolRunner:
         )
 
         return result
+
+    def _validate_and_coerce(
+        self, tool_call: ToolCall
+    ) -> tuple[ToolCall, MCPToolResult | None]:
+        """Normalize small-model argument drift and validate locally.
+
+        Returns ``(possibly_coerced_call, error_result_or_None)``. On a
+        validation failure the MCP server is never called; the model
+        gets a specific correction message plus the expected schema.
+        """
+
+        import json
+
+        from mcpeanut.orchestration.validation import (
+            coerce_arguments,
+            validate_call,
+        )
+
+        registry = self.executor.registry
+        tool_def = registry.get(tool_call.name)
+        known_names = {tool.name for tool in registry.definitions}
+        arguments = tool_call.arguments
+        coercions: list[str] = []
+        if tool_def is not None and isinstance(arguments, dict):
+            normalized, coercions = coerce_arguments(
+                tool_def.input_schema or {},
+                arguments,
+            )
+            if coercions:
+                arguments = normalized
+                _logger.info(
+                    "Coerced plain-loop tool arguments to schema types.",
+                    extra={
+                        "event": "agent_tool_arguments_coerced",
+                        "tool_name": tool_call.name,
+                        "coercions": coercions,
+                    },
+                )
+                tool_call = ToolCall(
+                    name=tool_call.name,
+                    arguments=arguments,
+                    id=tool_call.id,
+                )
+
+        errors = validate_call(
+            tool_call.name,
+            tool_call.arguments,
+            known_tool_names=known_names,
+            input_schema=(
+                tool_def.input_schema if tool_def is not None else None
+            ),
+        )
+        if not errors:
+            return tool_call, None
+
+        schema_note = ""
+        if tool_def is not None:
+            schema_note = (
+                f" {tool_call.name}'s expected schema: "
+                f"{json.dumps(tool_def.input_schema, ensure_ascii=False)}."
+            )
+        message = (
+            "That tool call was invalid: "
+            + "; ".join(errors)
+            + ". Call an appropriate tool again, correcting these issues."
+            + schema_note
+        )
+        _logger.warning(
+            "Plain-loop tool call failed validation.",
+            extra={
+                "event": "agent_tool_call_invalid",
+                "tool_name": tool_call.name,
+                "validation_errors": errors,
+                "coercions": coercions,
+            },
+        )
+        return tool_call, MCPToolResult.error(message)

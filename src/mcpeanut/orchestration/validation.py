@@ -28,6 +28,45 @@ _JSON_TYPE_CHECKS: dict[str, type | tuple[type, ...]] = {
 }
 
 
+def validate_call(
+    name: str,
+    arguments: Any,
+    *,
+    known_tool_names: set[str],
+    input_schema: dict[str, Any] | None,
+) -> list[str]:
+    """Validate a tool name + arguments against the small JSON-Schema subset.
+
+    Shared by orchestration (ToolCallProposal) and the plain runner loop
+    (ToolCall), so both paths enforce identical name/required/extra/type
+    rules and produce the same correction feedback.
+    """
+
+    errors: list[str] = []
+
+    if name not in known_tool_names:
+        errors.append(
+            f"Unknown tool '{name}'. "
+            f"Available tools: {sorted(known_tool_names)}"
+        )
+        # No schema to check arguments against if the tool
+        # itself doesn't exist.
+        return errors
+
+    if not isinstance(arguments, dict):
+        errors.append("Tool arguments must be a JSON object.")
+        return errors
+
+    errors.extend(
+        validate_arguments(
+            input_schema or {},
+            arguments,
+        )
+    )
+
+    return errors
+
+
 def validate_tool_call(
     proposal: ToolCallProposal,
     *,
@@ -41,29 +80,12 @@ def validate_tool_call(
     list means the proposal is valid.
     """
 
-    errors: list[str] = []
-
-    if proposal.name not in known_tool_names:
-        errors.append(
-            f"Unknown tool '{proposal.name}'. "
-            f"Available tools: {sorted(known_tool_names)}"
-        )
-        # No schema to check arguments against if the tool
-        # itself doesn't exist.
-        return errors
-
-    if not isinstance(proposal.arguments, dict):
-        errors.append("Tool arguments must be a JSON object.")
-        return errors
-
-    errors.extend(
-        validate_arguments(
-            input_schema or {},
-            proposal.arguments,
-        )
+    return validate_call(
+        proposal.name,
+        proposal.arguments,
+        known_tool_names=known_tool_names,
+        input_schema=input_schema,
     )
-
-    return errors
 
 
 def validate_arguments(
@@ -92,14 +114,15 @@ def validate_arguments(
                 f"Missing required argument '{field_name}'."
             )
 
-    # Hallucinated / unexpected fields.
-    for field_name in arguments:
+    # Hallucinated / unexpected fields (unless schema explicitly allows any).
+    if schema.get("additionalProperties") is not True:
+        for field_name in arguments:
 
-        if field_name not in properties:
-            errors.append(
-                f"Unexpected argument '{field_name}' is not part of "
-                "this tool's schema."
-            )
+            if field_name not in properties:
+                errors.append(
+                    f"Unexpected argument '{field_name}' is not part of "
+                    "this tool's schema."
+                )
 
     # Type mismatches on fields we do recognize.
     for field_name, value in arguments.items():

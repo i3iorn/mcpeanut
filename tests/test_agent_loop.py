@@ -7,10 +7,24 @@ import pytest
 from mcpeanut.agent.agent import Agent
 from peanut_core.messages import ASSISTANT_ROLE, TOOL_ROLE, NeutralToolCall
 from peanut_core.stop import StopRequest, StopRequested
-from peanut_tools import ToolRegistry, ToolExecutor
+from peanut_tools import ToolDefinition, ToolRegistry, ToolExecutor
 from mcpeanut.agent.config import AgentConfig
 
 from fakes import FakeMCP, FakeMessage, FakeProvider, StopOnReplyProvider, text_result, tool_def
+
+
+def _loop_tool(name: str) -> ToolDefinition:
+    """A permissive test tool so plain-loop tests can use varied args."""
+
+    return ToolDefinition(
+        name=name,
+        description="A test tool.",
+        input_schema={
+            "type": "object",
+            "properties": {},
+            "additionalProperties": True,
+        },
+    )
 
 
 def build_agent(
@@ -23,7 +37,7 @@ def build_agent(
 ):
 
     provider = FakeProvider(replies)
-    registry = ToolRegistry([tool_def(name) for name in tools])
+    registry = ToolRegistry([_loop_tool(name) for name in tools])
 
     mcp = FakeMCP(
         results=results
@@ -265,7 +279,7 @@ def test_a_stop_during_a_tool_call_breaks_out_before_the_next_model_call():
         [FakeMessage(tool_calls=(call,)), FakeMessage(content="done")],
     )
 
-    registry = ToolRegistry([tool_def("search")])
+    registry = ToolRegistry([_loop_tool("search")])
     mcp = FakeMCP(results={"search": text_result("search ran")})
     executor = ToolExecutor(mcp=mcp, registry=registry)
 
@@ -320,10 +334,10 @@ def test_a_transient_tool_failure_does_not_permanently_block_a_later_retry():
             FakeMessage(content="done"),
         ]
     )
-    registry = ToolRegistry([tool_def("search")])
+    registry = ToolRegistry([_loop_tool("search")])
     mcp = FlakyThenHealthyMCP()
 
-    registry = ToolRegistry([tool_def("search")])
+    registry = ToolRegistry([_loop_tool("search")])
     mcp = FlakyThenHealthyMCP()
     executor = ToolExecutor(mcp=mcp, registry=registry)
 
@@ -510,3 +524,78 @@ def test_iteration_budget_context_and_wrapup_warning_are_injected():
     assert "Wrap up now" not in first_system
     assert "Step 2 of 3" in second_system
     assert "Wrap up now" in second_system
+
+
+def test_plain_loop_coerces_argument_types_before_execution():
+    from peanut_tools import ToolDefinition
+
+    tool = ToolDefinition(
+        name="search",
+        description="Search",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer"},
+                "verbose": {"type": "boolean"},
+            },
+            "required": ["limit"],
+        },
+    )
+    call = NeutralToolCall(
+        id="c1", name="search", arguments={"limit": "5", "verbose": "true"}
+    )
+    provider = FakeProvider(
+        [FakeMessage(tool_calls=(call,)), FakeMessage(content="done")]
+    )
+    registry = ToolRegistry([tool])
+    mcp = FakeMCP(results={"search": text_result("ok")})
+    executor = ToolExecutor(mcp=mcp, registry=registry)
+    agent = Agent(provider=provider, executor=executor)
+
+    assert agent.run("go") == "done"
+    assert mcp.calls == [("search", {"limit": 5, "verbose": True})]
+
+
+def test_plain_loop_validation_failure_gives_correction_and_skips_mcp():
+    from peanut_tools import ToolDefinition
+
+    tool = ToolDefinition(
+        name="search",
+        description="Search",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["query", "limit"],
+        },
+    )
+    bad = NeutralToolCall(
+        id="bad", name="search", arguments={"query": "x", "limit": "bad"}
+    )
+    good = NeutralToolCall(
+        id="good", name="search", arguments={"query": "x", "limit": 2}
+    )
+    provider = FakeProvider(
+        [
+            FakeMessage(tool_calls=(bad,)),
+            FakeMessage(tool_calls=(good,)),
+            FakeMessage(content="done"),
+        ]
+    )
+    registry = ToolRegistry([tool])
+    mcp = FakeMCP(results={"search": text_result("ok")})
+    executor = ToolExecutor(mcp=mcp, registry=registry)
+    agent = Agent(provider=provider, executor=executor)
+
+    assert agent.run("go") == "done"
+    assert mcp.calls == [("search", {"query": "x", "limit": 2})]
+
+    correction = [
+        message
+        for message in provider.calls[1].messages
+        if message["role"] == "tool"
+    ][-1]["content"]
+    assert "must be of type 'integer'" in correction
+    assert "expected schema" in correction

@@ -11,6 +11,8 @@ class ToolDefinition:
     name: str
     description: str
     input_schema: dict[str, Any]
+    # MCP readOnlyHint annotation: safe to cache/replay within one run.
+    read_only: bool = False
 
     @classmethod
     def from_mcp(
@@ -51,10 +53,18 @@ class ToolDefinition:
                 "properties": {},
             }
 
+        annotations = tool.get("annotations")
+        read_only = bool(
+            annotations.get("readOnlyHint")
+            if isinstance(annotations, dict)
+            else False
+        )
+
         return cls(
             name=name,
             description=description,
             input_schema=input_schema,
+            read_only=read_only,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -65,11 +75,14 @@ class ToolDefinition:
         `peanut_providers.ollama.tools.to_ollama_tools`.
         """
 
-        return {
+        payload = {
             "name": self.name,
             "description": self.description,
             "input_schema": self.input_schema,
         }
+        if self.read_only:
+            payload["read_only"] = True
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "ToolDefinition":
@@ -110,4 +123,5 @@ class ToolDefinition:
             name=name,
             description=description,
             input_schema=input_schema,
+            read_only=bool(data.get("read_only", False)),
         )

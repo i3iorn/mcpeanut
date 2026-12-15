@@ -25,7 +25,8 @@ class ToolExecutor:
         self.mcp = mcp
         self.registry = registry
         self.max_result_chars = max_result_chars
-        self._failed_calls: set[str] = set()
+        self._failed_calls: dict[str, str] = {}
+        self._successful_calls: dict[str, MCPToolResult] = {}
 
     def reset_failure_memory(self) -> None:
         """
@@ -44,6 +45,7 @@ class ToolExecutor:
         """
 
         self._failed_calls.clear()
+        self._successful_calls.clear()
 
     def execute(
         self,
@@ -63,16 +65,49 @@ class ToolExecutor:
                 f"Unknown MCP tool: {call.name}"
             )
 
+        tool_definition = self.registry.get(call.name)
+
         # ----------------------------------------------------
         # Don't repeat known failures
         # ----------------------------------------------------
 
         if call.signature in self._failed_calls:
 
+            prior_error = self._failed_calls[call.signature]
+            detail = f" Last error: {prior_error}" if prior_error else ""
             return self._error(
                 f"Tool '{call.name}' failed previously "
                 "with the same arguments. "
-                "Try a different approach."
+                f"Try a different approach.{detail}"
+            )
+
+        # ----------------------------------------------------
+        # Replay cached read-only results within this run
+        # ----------------------------------------------------
+
+        if call.signature in self._successful_calls:
+            cached = self._successful_calls[call.signature]
+            _logger.info(
+                "Returning cached read-only tool result.",
+                extra={
+                    "event": "tool_call_cache_hit",
+                    "tool_name": call.name,
+                },
+            )
+            return dataclasses.replace(
+                cached,
+                content=[
+                    {
+                        "type": "text",
+                        "text": (
+                            cached.text
+                            + "\n\n[Duplicate call: returned the cached "
+                            "result from the earlier identical call in this "
+                            "run; the tool was not re-executed.]"
+                        ),
+                    }
+                ],
+                metadata={**cached.metadata, "cache_hit": True},
             )
 
         # ----------------------------------------------------
@@ -81,12 +116,31 @@ class ToolExecutor:
 
         try:
 
-            result = self.mcp.call_tool(
-                call.name,
-                call.arguments,
+            result = self._truncate(
+                self.mcp.call_tool(
+                    call.name,
+                    call.arguments,
+                )
             )
 
-            return self._truncate(result)
+            if result.is_error:
+                # Tool-level failures (not just raised exceptions) must
+                # also enter failure memory, or the model can loop on an
+                # identical failing call forever.
+                error_text = result.error_message or result.text[:200]
+                self._failed_calls[call.signature] = str(error_text)
+                _logger.info(
+                    "Tool returned an error result; blocking repeat.",
+                    extra={
+                        "event": "tool_call_error_result",
+                        "tool_name": call.name,
+                        "error": error_text,
+                    },
+                )
+            elif tool_definition is not None and tool_definition.read_only:
+                self._successful_calls[call.signature] = result
+
+            return result
 
         except Exception as exc:
 
@@ -100,9 +154,7 @@ class ToolExecutor:
                 call.name,
             )
 
-            self._failed_calls.add(
-                call.signature
-            )
+            self._failed_calls[call.signature] = str(exc)
 
             return self._error(
                 f"Tool '{call.name}' failed: {exc}"

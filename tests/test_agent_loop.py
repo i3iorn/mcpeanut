@@ -770,3 +770,127 @@ def test_loop_emits_structured_iteration_telemetry(monkeypatch):
     assert events[0]["tool_names"] == ["search"]
     assert events[0]["tool_calls_executed"] == 1
     assert events[-1]["response_kind"] == "answer"
+
+
+def test_tool_policy_allowlist_blocks_unlisted_tool_before_mcp():
+    denied = NeutralToolCall(id="d", name="search", arguments={"q": "x"})
+    allowed = NeutralToolCall(id="a", name="allowed", arguments={"q": "x"})
+    provider = FakeProvider(
+        [
+            FakeMessage(tool_calls=(denied,)),
+            FakeMessage(tool_calls=(allowed,)),
+            FakeMessage(content="done"),
+        ]
+    )
+    registry = ToolRegistry([_loop_tool("search"), _loop_tool("allowed")])
+    mcp = FakeMCP(
+        results={
+            "search": text_result("search ran"),
+            "allowed": text_result("allowed ran"),
+        }
+    )
+    agent = Agent(
+        provider=provider,
+        executor=ToolExecutor(mcp=mcp, registry=registry),
+        config=AgentConfig(tool_allowlist=("allowed",)),
+    )
+    assert agent.run_result("go").content == "done"
+    assert [name for name, _ in mcp.calls] == ["allowed"]
+    first_tool_msg = [
+        m for m in provider.calls[1].messages if m["role"] == "tool"
+    ][-1]["content"]
+    assert "not in tools.allow" in first_tool_msg
+
+
+def test_tool_policy_deny_wins_over_allow():
+    call = NeutralToolCall(id="d", name="search", arguments={"q": "x"})
+    provider = FakeProvider(
+        [FakeMessage(tool_calls=(call,)), FakeMessage(content="done")]
+    )
+    registry = ToolRegistry([_loop_tool("search")])
+    mcp = FakeMCP(results={"search": text_result("search ran")})
+    agent = Agent(
+        provider=provider,
+        executor=ToolExecutor(mcp=mcp, registry=registry),
+        config=AgentConfig(
+            tool_allowlist=("search",), tool_denylist=("search",)
+        ),
+    )
+    agent.run_result("go")
+    assert mcp.calls == []
+    tool_msg = [
+        m for m in provider.calls[1].messages if m["role"] == "tool"
+    ][-1]["content"]
+    assert "denied by tools.deny" in tool_msg
+
+
+def test_mutation_approval_fails_closed_without_callback():
+    from peanut_tools import ToolDefinition
+
+    mutating = ToolDefinition(
+        name="write_doc",
+        description="Write",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": True},
+        read_only=False,
+    )
+    read_only = ToolDefinition(
+        name="read_doc",
+        description="Read",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": True},
+        read_only=True,
+    )
+    write_call = NeutralToolCall(id="w", name="write_doc", arguments={"x": 1})
+    read_call = NeutralToolCall(id="r", name="read_doc", arguments={"x": 1})
+    provider = FakeProvider(
+        [
+            FakeMessage(tool_calls=(write_call,)),
+            FakeMessage(tool_calls=(read_call,)),
+            FakeMessage(content="done"),
+        ]
+    )
+    registry = ToolRegistry([mutating, read_only])
+    mcp = FakeMCP(
+        results={
+            "write_doc": text_result("written"),
+            "read_doc": text_result("read"),
+        }
+    )
+    agent = Agent(
+        provider=provider,
+        executor=ToolExecutor(mcp=mcp, registry=registry),
+        config=AgentConfig(require_approval_for_mutations=True),
+    )
+    result = agent.run_result("go")
+    assert result.stop_reason == "answer"
+    assert [name for name, _ in mcp.calls] == ["read_doc"]
+    write_msg = [
+        m for m in provider.calls[1].messages if m["role"] == "tool"
+    ][-1]["content"]
+    assert "requires explicit approval" in write_msg
+
+
+def test_mutation_approval_callback_can_grant_mutating_tool():
+    from peanut_tools import ToolDefinition
+
+    mutating = ToolDefinition(
+        name="write_doc",
+        description="Write",
+        input_schema={"type": "object", "properties": {}, "additionalProperties": True},
+        read_only=False,
+    )
+    call = NeutralToolCall(id="w", name="write_doc", arguments={"x": 1})
+    provider = FakeProvider(
+        [FakeMessage(tool_calls=(call,)), FakeMessage(content="done")]
+    )
+    registry = ToolRegistry([mutating])
+    mcp = FakeMCP(results={"write_doc": text_result("written")})
+    approvals = []
+    agent = Agent(
+        provider=provider,
+        executor=ToolExecutor(mcp=mcp, registry=registry),
+        config=AgentConfig(require_approval_for_mutations=True),
+        approval_callback=lambda name, definition: approvals.append(name) or True,
+    )
+    assert agent.run_result("go").content == "done"
+    assert approvals == ["write_doc"]
+    assert [name for name, _ in mcp.calls] == ["write_doc"]

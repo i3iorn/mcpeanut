@@ -125,6 +125,9 @@ _SCALAR_NAMES = (
     "SYSTEM_PROMPT",
     "MCP_TOOL_CALL_TIMEOUT",
     "MAX_TOOL_RESULT_CHARS",
+    "TOOL_ALLOWLIST",
+    "TOOL_DENYLIST",
+    "REQUIRE_TOOL_APPROVAL_FOR_MUTATIONS",
     "STOP_KEY",
     "SHOW_STATUS_BAR",
 )
@@ -195,6 +198,15 @@ def _apply_scalars() -> None:
     )
     g["MAX_TOOL_RESULT_CHARS"] = _require(
         _TOOLS_SECTION, "max_result_chars", "tools"
+    )
+    g["TOOL_ALLOWLIST"] = tuple(
+        str(item) for item in _require(_TOOLS_SECTION, "allow", "tools")
+    )
+    g["TOOL_DENYLIST"] = tuple(
+        str(item) for item in _require(_TOOLS_SECTION, "deny", "tools")
+    )
+    g["REQUIRE_TOOL_APPROVAL_FOR_MUTATIONS"] = bool(
+        _require(_TOOLS_SECTION, "require_approval_for_mutations", "tools")
     )
 
     g["STOP_KEY"] = _require(_INTERACTIVE_SECTION, "stop_key", "interactive")

@@ -156,6 +156,14 @@ tools:
   # oversized tool output (e.g. a huge file read or search
   # result) blowing past the model's context window.
   max_result_chars: 8000
+  # Tool access policy for model-requested calls. Empty allow means
+  # allow every registered tool; deny always takes precedence.
+  allow: []
+  deny: []
+  # When true, mutating tools (tools without MCP readOnlyHint) are
+  # denied unless an explicit approval callback grants them. Background
+  # and non-interactive runs fail closed.
+  require_approval_for_mutations: false
 
 # ------------------------------------------------------------
 # interactive — interactive-shell input behavior. Never affects

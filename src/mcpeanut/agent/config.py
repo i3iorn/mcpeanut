@@ -11,6 +11,9 @@ from mcpeanut.config import (
     LESSON_MAX_AGE_DAYS,
     LESSON_MAX_INJECTED,
     LESSONS_FILE,
+    REQUIRE_TOOL_APPROVAL_FOR_MUTATIONS,
+    TOOL_ALLOWLIST,
+    TOOL_DENYLIST,
 )
 from peanut_logging import get_logger
 
@@ -29,6 +32,9 @@ class AgentConfig:
     lesson_max_injected: int = LESSON_MAX_INJECTED
     lesson_context_chars: int = LESSON_CONTEXT_CHARS
     lesson_max_age_days: float = LESSON_MAX_AGE_DAYS
+    tool_allowlist: tuple[str, ...] = tuple(TOOL_ALLOWLIST)
+    tool_denylist: tuple[str, ...] = tuple(TOOL_DENYLIST)
+    require_approval_for_mutations: bool = REQUIRE_TOOL_APPROVAL_FOR_MUTATIONS
 
     def __post_init__(self) -> None:
 
@@ -53,6 +59,20 @@ class AgentConfig:
                 raise ValueError(
                     f"{field_name} must be greater than zero."
                 )
+
+        for field_name in ("tool_allowlist", "tool_denylist"):
+            value = getattr(self, field_name)
+            if not isinstance(value, (tuple, list)) or any(
+                not isinstance(item, str) for item in value
+            ):
+                raise ValueError(
+                    f"{field_name} must be a sequence of tool names."
+                )
+
+        if not isinstance(self.require_approval_for_mutations, bool):
+            raise ValueError(
+                "require_approval_for_mutations must be a boolean."
+            )
 
         _logger.debug(
             "Agent configuration initialized.",

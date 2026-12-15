@@ -17,6 +17,7 @@ from .conversation import (
     estimate_tool_schema_tokens,
 )
 from .loop import AgentLoop, AgentResult
+from .tool_policy import ToolPolicy
 from .tool_runner import ToolRunner
 from mcpeanut.config import DEFAULT_MAX_MESSAGES
 from mcpeanut.improvement.lessons import (
@@ -41,12 +42,14 @@ class Agent:
         executor: ToolExecutor,
         config: AgentConfig | None = None,
         loop_class: type | None = None,
+        approval_callback=None,
     ) -> None:
 
         self.provider = provider
         self.config = config or AgentConfig()
         self.executor = executor
         self._loop_class = loop_class or AgentLoop
+        self._approval_callback = approval_callback
 
         self.conversation = Conversation(limits=_conversation_limits(provider))
 
@@ -55,10 +58,17 @@ class Agent:
             if self.config.lessons_file
             else None
         )
+        self.tool_policy = ToolPolicy(
+            allow=tuple(self.config.tool_allowlist),
+            deny=tuple(self.config.tool_denylist),
+            require_approval_for_mutations=self.config.require_approval_for_mutations,
+        )
         self.tool_runner = ToolRunner(
             self.executor,
             lessons=self.lessons,
             provider_info=self._provider_snapshot,
+            policy=self.tool_policy,
+            approval_callback=self._approval_callback,
         )
 
         _logger.debug(
@@ -86,6 +96,7 @@ class Agent:
             config=self.config,
             executor=self.executor,
             loop_class=self._loop_class,
+            approval_callback=self._approval_callback,
         )
 
     def with_new_provider(self, provider_client: ProviderClient) -> Agent:
@@ -103,6 +114,7 @@ class Agent:
             config=self.config,
             executor=self.executor,
             loop_class=self._loop_class,
+            approval_callback=self._approval_callback,
         )
 
     def get_provider_name(self) -> str:

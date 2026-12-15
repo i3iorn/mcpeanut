@@ -10,6 +10,7 @@ from peanut_mcp import MCPToolResult
 from peanut_tools import ToolCall, ToolExecutor, serialize_mcp_tool_result
 
 from .conversation import Conversation
+from .tool_policy import ToolPolicy
 from peanut_providers import ProviderMessage
 
 _logger = get_logger("runner-runner")
@@ -46,10 +47,14 @@ class ToolRunner:
         *,
         lessons=None,
         provider_info=None,
+        policy: ToolPolicy | None = None,
+        approval_callback=None,
     ) -> None:
         self.executor = executor
         self.lessons = lessons
         self.provider_info = provider_info
+        self.policy = policy or ToolPolicy()
+        self.approval_callback = approval_callback
 
     def _record_tool_lesson(
         self,
@@ -185,7 +190,14 @@ class ToolRunner:
                 validation_errors = result.metadata.get(
                     "validation_errors"
                 ) if isinstance(result.metadata, dict) else None
-                if isinstance(validation_errors, list) and validation_errors:
+                if isinstance(result.metadata, dict) and result.metadata.get(
+                    "policy_denied"
+                ):
+                    lesson_signature = str(
+                        result.error_message or result.text[:200]
+                    )
+                    lesson_error_type = "policy"
+                elif isinstance(validation_errors, list) and validation_errors:
                     lesson_signature = str(validation_errors[0])
                     lesson_error_type = "validation"
                 else:
@@ -322,6 +334,58 @@ class ToolRunner:
 
         registry = self.executor.registry
         tool_def = registry.get(tool_call.name)
+
+        denial = self.policy.denial_reason(tool_call.name, tool_def)
+        if denial is not None:
+            _logger.warning(
+                "Plain-loop tool call blocked by policy.",
+                extra={
+                    "event": "agent_tool_call_denied",
+                    "tool_name": tool_call.name,
+                    "reason": denial,
+                },
+            )
+            return tool_call, MCPToolResult(
+                content=[{"type": "text", "text": denial}],
+                metadata={"policy_denied": True, "reason": denial},
+                is_error=True,
+                error_message=denial,
+            )
+
+        if self.policy.requires_approval(tool_def):
+            approved = False
+            if callable(self.approval_callback):
+                try:
+                    approved = bool(
+                        self.approval_callback(tool_call.name, tool_def)
+                    )
+                except Exception:
+                    _logger.warning(
+                        "Tool approval callback failed.", exc_info=True
+                    )
+                    approved = False
+            if not approved:
+                reason = (
+                    f"Tool '{tool_call.name}' is mutating and requires "
+                    "explicit approval; approval was not granted."
+                )
+                _logger.warning(
+                    "Mutating tool call denied without approval.",
+                    extra={
+                        "event": "agent_tool_call_approval_denied",
+                        "tool_name": tool_call.name,
+                    },
+                )
+                return tool_call, MCPToolResult(
+                    content=[{"type": "text", "text": reason}],
+                    metadata={
+                        "policy_denied": True,
+                        "reason": "approval_required",
+                    },
+                    is_error=True,
+                    error_message=reason,
+                )
+
         known_names = {tool.name for tool in registry.definitions}
         arguments = tool_call.arguments
         coercions: list[str] = []

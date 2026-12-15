@@ -9,6 +9,8 @@ from peanut_tools import ToolCall, ToolExecutor, ToolRegistry
 from ..config import OrchestrationConfig
 from peanut_logging import get_logger, get_run_id
 from mcpeanut.console.output import output
+from mcpeanut.loop_policy import has_repeated_error
+from mcpeanut.tool_policy import ToolPolicy
 from .context import RunContext
 from .example_writer import (
     ToolMatcherTrainingWriter,
@@ -53,16 +55,15 @@ def _escalate_on_repeated_error(
     if len(attempts) < 2:
         return False
 
-    last_err = attempts[-1].error
-    prev_err = attempts[-2].error
-
-    if last_err and prev_err and last_err == prev_err:
+    if has_repeated_error(
+        [attempt.error for attempt in attempts], limit=2
+    ):
         logger.warning(
             "Repeated identical error; accelerating failure.",
             extra={
                 "event": "repeated_error_acceleration",
                 "step_id": step_id,
-                "error": last_err,
+                "error": attempts[-1].error,
             },
         )
         return True
@@ -82,6 +83,7 @@ class StepExecutor:
         config: OrchestrationConfig,
         training_example_writer: ToolMatcherTrainingWriter | None = None,
         lessons=None,
+        tool_policy: ToolPolicy | None = None,
     ) -> None:
 
         self.tool_matcher = tool_matcher
@@ -90,6 +92,7 @@ class StepExecutor:
         self.config = config
         self.training_example_writer = training_example_writer
         self.lessons = lessons
+        self.tool_policy = tool_policy or ToolPolicy()
 
     def _record_lesson(
         self,
@@ -185,6 +188,8 @@ class StepExecutor:
         if role is not None and role.tools:
             allowed = set(role.tools)
             tools = tuple(tool for tool in tools if tool.name in allowed)
+
+        tools = self.tool_policy.filter_tools(tools)
 
         limit = getattr(self.config, "matcher_tool_limit", None)
         if limit and len(tools) > limit:
@@ -529,11 +534,37 @@ class StepExecutor:
             )
             output.verbosity(2, f"Arguments: {proposal.arguments}")
 
-            validation_errors = validate_tool_call(
-                proposal,
-                known_tool_names=known_tool_names,
-                input_schema=(tool_def.input_schema if tool_def else None),
+            policy_denial = self.tool_policy.denial_reason(
+                proposal.name, tool_def
             )
+            if (
+                policy_denial is None
+                and self.tool_policy.requires_approval(tool_def)
+            ):
+                policy_denial = (
+                    f"Tool '{proposal.name}' is mutating and requires "
+                    "explicit approval; approval was not granted."
+                )
+            if policy_denial is not None:
+                validation_errors = [policy_denial]
+                logger.warning(
+                    "Tool call blocked by shared tool policy.",
+                    extra={
+                        "event": "tool_policy_denied",
+                        "step_id": step.step_id,
+                        "attempt": attempt_number,
+                        "tool_name": proposal.name,
+                        "reason": policy_denial,
+                    },
+                )
+            else:
+                validation_errors = validate_tool_call(
+                    proposal,
+                    known_tool_names=known_tool_names,
+                    input_schema=(
+                        tool_def.input_schema if tool_def else None
+                    ),
+                )
 
             logger.info(
                 "Tool call validated." if not validation_errors else "Tool call validation failed.",

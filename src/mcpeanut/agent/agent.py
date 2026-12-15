@@ -17,7 +17,7 @@ from .conversation import (
     estimate_tool_schema_tokens,
 )
 from .loop import AgentLoop, AgentResult
-from .tool_policy import ToolPolicy
+from mcpeanut.tool_policy import ToolPolicy
 from .tool_runner import ToolRunner
 from mcpeanut.config import DEFAULT_MAX_MESSAGES
 from mcpeanut.improvement.lessons import (
@@ -359,6 +359,8 @@ class Agent:
         tools: tuple | None = None,
     ) -> ProviderMessage:
         offered = self.get_registered_tools() if tools is None else tools
+        if tools is None:
+            offered = self.tool_policy.filter_tools(offered)
         system_prompt = self.conversation.system_prompt
         # System prompt context and offered tool schemas consume the
         # same window as messages; account for them before asking the

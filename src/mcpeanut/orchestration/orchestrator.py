@@ -3,7 +3,15 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from peanut_tools import ToolExecutor, ToolRegistry
-from ..config import DEFAULT_PROVIDER, MAX_TOOL_RESULT_CHARS, OrchestrationConfig
+from ..config import (
+    DEFAULT_PROVIDER,
+    MAX_TOOL_RESULT_CHARS,
+    REQUIRE_TOOL_APPROVAL_FOR_MUTATIONS,
+    TOOL_ALLOWLIST,
+    TOOL_DENYLIST,
+    OrchestrationConfig,
+)
+from mcpeanut.tool_policy import ToolPolicy
 from peanut_logging import get_logger, run_context
 from peanut_mcp import MCPServerManager
 from mcpeanut.console.output import output
@@ -54,10 +62,16 @@ class Orchestrator:
         context_length: int | None = None,
         max_output_tokens: int | None = None,
         training_examples_path: str | None = None,
+        tool_policy: ToolPolicy | None = None,
     ) -> None:
         self.tools = tools
         self.config = config
         self.provider = provider
+        self.tool_policy = tool_policy or ToolPolicy(
+            allow=TOOL_ALLOWLIST,
+            deny=TOOL_DENYLIST,
+            require_approval_for_mutations=REQUIRE_TOOL_APPROVAL_FOR_MUTATIONS,
+        )
 
         self.training_example_writer = self._create_training_writer(
             training_examples_path
@@ -123,6 +137,7 @@ class Orchestrator:
             config=config,
             training_example_writer=self.training_example_writer,
             lessons=self.lessons,
+            tool_policy=self.tool_policy,
         )
 
         self.gatekeeper = Gatekeeper(config=config)
@@ -134,6 +149,7 @@ class Orchestrator:
             synthesizer=self.synthesizer,
             tools=tools,
             config=config,
+            tool_policy=self.tool_policy,
         )
 
     # ========================================================
@@ -357,7 +373,9 @@ class Orchestrator:
         # =========================================================
         # Direct single-tool resolution (P1 - single-tool shortcut)
         # =========================================================
-        direct_call = resolve_direct(prompt, self.tools.definitions)
+        direct_call = resolve_direct(
+            prompt, self.tool_policy.filter_tools(self.tools.definitions)
+        )
         if direct_call is not None:
             _logger.info(f"Direct tool resolution: {direct_call.name}")
             return self.plan_executor.run_direct_call(

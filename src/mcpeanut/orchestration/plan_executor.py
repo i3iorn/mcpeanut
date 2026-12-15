@@ -3,7 +3,9 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 
 from peanut_tools import ToolCall, ToolExecutor, ToolRegistry
+from peanut_mcp import MCPToolResult
 from ..config import OrchestrationConfig
+from mcpeanut.tool_policy import ToolPolicy
 from mcpeanut.console.output import output
 from peanut_core.stop import StopRequest
 
@@ -154,6 +156,7 @@ class PlanExecutor:
         synthesizer: Synthesizer,
         tools: ToolRegistry,
         config: OrchestrationConfig,
+        tool_policy: ToolPolicy | None = None,
     ) -> None:
         self.planner = planner
         self.step_executor = step_executor
@@ -161,6 +164,7 @@ class PlanExecutor:
         self.synthesizer = synthesizer
         self.tools = tools
         self.config = config
+        self.tool_policy = tool_policy or ToolPolicy()
 
     # ========================================================
     # Replanning
@@ -445,7 +449,19 @@ class PlanExecutor:
                 run_id=run_id,
             )
 
-        result = self.executor.execute(direct_call)
+        tool_def = self.tools.get(direct_call.name)
+        denial = self.tool_policy.denial_reason(
+            direct_call.name, tool_def
+        )
+        if denial is None and self.tool_policy.requires_approval(tool_def):
+            denial = (
+                f"Tool '{direct_call.name}' is mutating and requires "
+                "explicit approval; approval was not granted."
+            )
+        if denial is not None:
+            result = MCPToolResult.error(denial)
+        else:
+            result = self.executor.execute(direct_call)
 
         step = PlanStep(
             step_id="direct",

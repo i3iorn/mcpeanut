@@ -20,7 +20,12 @@ from fakes import (
 
 
 def build_orchestrator(
-    *, tools=("search",), tool_defs=None, config=None, training_examples_path=None
+    *,
+    tools=("search",),
+    tool_defs=None,
+    config=None,
+    training_examples_path=None,
+    tool_policy=None,
 ):
     """An Orchestrator with all three stage clients swapped for fakes.
 
@@ -49,6 +54,7 @@ def build_orchestrator(
         tools=registry,
         config=config or OrchestrationConfig(),
         training_examples_path=training_examples_path,
+        tool_policy=tool_policy,
     )
 
     return orchestrator, mcp
@@ -1002,3 +1008,53 @@ def test_same_provider_model_switch_preserves_pinned_stage_models(monkeypatch):
     assert orchestrator.planner.provider.model == "new-model"
     assert orchestrator.tool_matcher.provider.model == "functiongemma"
     assert orchestrator.synthesizer.provider.model == "new-model"
+
+
+def test_shared_tool_policy_blocks_denied_tool_in_orchestration():
+    from mcpeanut.tool_policy import ToolPolicy
+
+    orchestrator, mcp = build_orchestrator(
+        config=OrchestrationConfig(max_step_retries=0, max_replans=0),
+        tool_policy=ToolPolicy(deny=("search",)),
+    )
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+
+    call = NeutralToolCall(id="call_0_a", name="search", arguments={})
+    matcher_provider = FakeProvider(
+        [FakeMessage(tool_calls=(call,)) for _ in range(6)]
+    )
+    orchestrator.tool_matcher_client = matcher_provider
+    orchestrator.tool_matcher.provider = matcher_provider
+
+    result = orchestrator.run("do the thing")
+
+    assert not result.success
+    assert mcp.calls == []
+    assert "denied by tools.deny" in result.answer or any(
+        "denied by tools.deny" in str(err)
+        for step_result in result.step_results
+        for attempt in step_result.attempts
+        for err in attempt.validation_errors
+    )
+
+
+def test_shared_tool_policy_filters_tools_and_direct_resolution():
+    from peanut_tools import ToolDefinition
+    from mcpeanut.tool_policy import ToolPolicy
+
+    tool = ToolDefinition(
+        name="search",
+        description="search the web",
+        input_schema={
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+        },
+    )
+    policy = ToolPolicy(deny=("search",))
+    assert policy.filter_tools([tool]) == ()
+    assert policy.allows("other")
+    assert not policy.allows("search")

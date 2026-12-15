@@ -31,6 +31,7 @@ def interactive_shell(
     ntfy_topic: str | None = None,
     ntfy_server: URL | None = None,
     stop_key: str = "escape",
+    base_url: str | None = None,
 ) -> None:
     model_provider = create_provider(
         provider,
@@ -38,6 +39,7 @@ def interactive_shell(
             model=model,
             context_length=context_length,
             max_output_tokens=max_output_tokens,
+            base_url=base_url,
         ),
     )
 

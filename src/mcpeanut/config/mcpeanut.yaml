@@ -20,6 +20,8 @@
 #   agent_loop        - single-model runner loop limits
 #   pipeline          - orchestration harness control flow (non-LLM)
 #   tools             - MCP tool-call execution behavior (non-LLM)
+#   builtin_tools     - limits for in-process workspace tools
+#   local_discovery   - common local model-server endpoints probed at startup
 #   interactive       - interactive-shell input behavior (non-LLM)
 #   display           - terminal output formatting
 #   logging           - app-wide structured file logging (always active)
@@ -167,6 +169,70 @@ tools:
   # denied unless an explicit approval callback grants them. Background
   # and non-interactive runs fail closed.
   require_approval_for_mutations: false
+
+# ------------------------------------------------------------
+# builtin_tools — limits for mcpeanut's in-process workspace tools
+# (workspace.list_files, read_file, search_files, write_file).
+# These work without any external MCP server or servers-file.
+# ------------------------------------------------------------
+builtin_tools:
+  # Maximum directory entries returned by workspace.list_files.
+  list_max_entries: 100
+  # Maximum lines returned per workspace.read_file call.
+  read_max_lines: 400
+  # Maximum characters returned per workspace.read_file call.
+  read_max_chars: 6000
+  # Maximum matching lines returned by workspace.search_files.
+  search_max_results: 20
+  # Files larger than this many bytes are skipped by search_files.
+  search_max_file_bytes: 1000000
+  # Directory names skipped during recursive list/search operations.
+  ignored_dirs:
+    - .git
+    - .venv
+    - node_modules
+    - __pycache__
+    - .mypy_cache
+    - .pytest_cache
+
+# ------------------------------------------------------------
+# local_discovery — local model servers probed when mcpeanut
+# starts without an explicit/reachable provider configuration.
+# Endpoints are checked concurrently with probe_timeout seconds
+# each. "auto" tries the OpenAI-compatible /v1/models API first and
+# falls back to Ollama's /api/tags API; "ollama"/"openai" restrict
+# the endpoint to that protocol.
+# ------------------------------------------------------------
+local_discovery:
+  probe_timeout: 0.4
+  endpoints:
+    - label: ollama
+      url: "http://127.0.0.1:11434"
+      protocol: ollama
+    - label: local-llm-9931
+      url: "http://127.0.0.1:9931"
+      protocol: auto
+    - label: llama-cpp-server
+      url: "http://127.0.0.1:8080"
+      protocol: auto
+    - label: lm-studio
+      url: "http://127.0.0.1:1234"
+      protocol: openai
+    - label: vllm
+      url: "http://127.0.0.1:8000"
+      protocol: openai
+    - label: text-generation-webui
+      url: "http://127.0.0.1:5000"
+      protocol: openai
+    - label: koboldcpp
+      url: "http://127.0.0.1:5001"
+      protocol: openai
+    - label: jan
+      url: "http://127.0.0.1:1337"
+      protocol: openai
+    - label: sglang
+      url: "http://127.0.0.1:30000"
+      protocol: openai
 
 # ------------------------------------------------------------
 # interactive — interactive-shell input behavior. Never affects
@@ -326,7 +392,8 @@ prompts:
 # ------------------------------------------------------------
 system_prompt: |
   You are a tool-using AI assistant.
-  You have access to tools provided by one or more MCP servers.
+  You have access to built-in workspace tools and, when configured,
+  tools provided by one or more MCP servers.
   You MUST assume current working directory unless otherwise stated.
   Rules:
   1. Use tools whenever they are required to fulfill the user's request.

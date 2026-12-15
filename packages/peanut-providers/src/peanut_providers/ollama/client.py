@@ -44,8 +44,9 @@ class OllamaClient:
         self._model_metadata: OllamaModel | None = None
         self._effective_context_length: int | None = None
 
-        self._client = ollama.Client(
+        self._client = self._build_client(
             timeout=config.request_timeout,
+            host=config.base_url,
         )
 
         _logger.debug(
@@ -59,6 +60,12 @@ class OllamaClient:
                 "temperature": config.temperature,
             },
         )
+
+    @staticmethod
+    def _build_client(*, timeout: float, host: str | None):
+        if host:
+            return ollama.Client(host=host, timeout=timeout)
+        return ollama.Client(timeout=timeout)
 
     # --------------------------------------------------------
     # Properties
@@ -96,7 +103,9 @@ class OllamaClient:
 
         try:
             model_info = retry(
-                lambda: OllamaModel.load(self.config.model),
+                lambda: OllamaModel.load(
+                    self.config.model, host=self.config.base_url
+                ),
                 max_attempts=self.config.retry_max_attempts,
                 base_delay=self.config.retry_base_delay,
                 description="loading model metadata",
@@ -341,8 +350,9 @@ class OllamaClient:
 
         # Rebuild the session so the next request works normally; the
         # closed httpx client is not reusable.
-        self._client = ollama.Client(
+        self._client = self._build_client(
             timeout=self.config.request_timeout,
+            host=self.config.base_url,
         )
 
         _logger.debug(

@@ -143,6 +143,12 @@ def build_daemon_parser() -> argparse.ArgumentParser:
         "(default: from mcpeanut.yaml llm.default).",
     )
     start.add_argument(
+        "--base-url",
+        default=None,
+        help="Endpoint URL for an HTTP LLM provider (Ollama or "
+        "OpenAI-compatible local server).",
+    )
+    start.add_argument(
         "--foreground",
         action="store_true",
         default=False,
@@ -231,6 +237,10 @@ def _run_daemon_start(args: argparse.Namespace) -> int:
         args.model
         or get_user_setting("llm.model")
     )
+    base_url = (
+        args.base_url
+        or get_user_setting("llm.base_url")
+    )
 
     if args.foreground:
         output.info(f"Starting daemon in foreground on {socket_path}...")
@@ -251,6 +261,7 @@ def _run_daemon_start(args: argparse.Namespace) -> int:
             remote_servers=args.remote or [],
             provider=provider,
             model=model,
+            base_url=base_url,
         )
         return 0
 
@@ -293,6 +304,8 @@ def _run_daemon_start(args: argparse.Namespace) -> int:
         cmd += ["--provider", provider]
     if model:
         cmd += ["--model", model]
+    if base_url:
+        cmd += ["--base-url", base_url]
 
     try:
         if sys.platform == "win32":

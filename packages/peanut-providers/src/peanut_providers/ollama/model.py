@@ -20,6 +20,8 @@ class OllamaModel:
     def load(
         cls,
         name: str,
+        *,
+        host: str | None = None,
     ) -> OllamaModel:
         """Load model metadata from Ollama."""
 
@@ -31,9 +33,12 @@ class OllamaModel:
             )
 
         try:
-            response = ollama.show(
-                name
-            )
+            if host:
+                response = ollama.Client(host=host).show(name)
+            else:
+                response = ollama.show(
+                    name
+                )
 
         except Exception as exc:
 

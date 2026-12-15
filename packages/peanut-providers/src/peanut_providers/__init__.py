@@ -92,6 +92,12 @@ _LOADERS: dict[str, Callable[[], ProviderFactory]] = {
         "peanut_providers.llama_cpp",
         "LlamaCppClient",
     ),
+    "openai-compatible": _load_adapter(
+        "openai-compatible",
+        "httpx",
+        "peanut_providers.openai_compatible",
+        "OpenAICompatibleClient",
+    ),
 }
 
 

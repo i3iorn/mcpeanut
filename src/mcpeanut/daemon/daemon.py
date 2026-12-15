@@ -77,6 +77,7 @@ class McPeanutDaemon:
         remote_servers: Optional[list[str]] = None,
         provider: Optional[str] = None,
         model: Optional[str] = None,
+        base_url: Optional[str] = None,
     ) -> None:
         self.socket_path = socket_path or default_socket_path()
         self.pid_file = pid_file or DEFAULT_PID_FILE
@@ -97,6 +98,7 @@ class McPeanutDaemon:
         self.remote_servers = list(remote_servers or [])
         self.provider = provider
         self.model = model
+        self.base_url = base_url
 
         self._server: Optional[DaemonIPCServer] = None
         self._server_thread: Optional[threading.Thread] = None
@@ -236,6 +238,7 @@ class McPeanutDaemon:
             remote_servers=self.remote_servers,
             provider=self.provider,
             model=self.model,
+            base_url=self.base_url,
             max_workers=self.max_workers,
             ntfy_topic=self.ntfy_topic,
             ntfy_server=self.ntfy_server,
@@ -528,6 +531,7 @@ def run_daemon(
     remote_servers: Optional[list[str]] = None,
     provider: Optional[str] = None,
     model: Optional[str] = None,
+    base_url: Optional[str] = None,
 ) -> None:
     """Entry point for `mcpeanut daemon`."""
     daemon = McPeanutDaemon(
@@ -548,6 +552,7 @@ def run_daemon(
         remote_servers=remote_servers,
         provider=provider,
         model=model,
+        base_url=base_url,
     )
     daemon.start()
 
@@ -586,6 +591,7 @@ if __name__ == "__main__":
     parser.add_argument("--remote", action="append", default=None)
     parser.add_argument("--provider", default=None)
     parser.add_argument("--model", default=None)
+    parser.add_argument("--base-url", default=None)
     args = parser.parse_args()
     run_daemon(
         socket_path=args.socket,
@@ -605,5 +611,6 @@ if __name__ == "__main__":
         remote_servers=args.remote,
         provider=args.provider,
         model=args.model,
+        base_url=args.base_url,
     )
     sys.exit(0)

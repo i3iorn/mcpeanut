@@ -476,6 +476,7 @@ class InteractiveSession:
                 temperature=current_config.temperature,
                 retry_max_attempts=current_config.retry_max_attempts,
                 retry_base_delay=current_config.retry_base_delay,
+                base_url=current_config.base_url,
             )
 
         try:

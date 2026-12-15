@@ -17,9 +17,36 @@ rebuilds, all at once, when an interactive ``/model`` or
 
 from __future__ import annotations
 
+import os
+
+from peanut_logging import get_logger
 from peanut_providers import ModelSettings, ProviderClient, create_provider
 
 from ..config import OrchestrationConfig
+
+_logger = get_logger("orchestration.stages")
+
+
+def _model_path_exists(model: str) -> bool:
+    if not model.strip():
+        return False
+    value = os.path.expanduser(model.strip())
+    candidates = [value]
+    if not os.path.isabs(value):
+        candidates.append(os.path.join("models", value))
+    return any(os.path.isfile(candidate) for candidate in candidates)
+
+
+def _normalize_provider(name: str) -> str:
+    stripped = name.strip().lower()
+    aliases = {
+        "llama_cpp": "llama.cpp",
+        "llama-cpp": "llama.cpp",
+        "llamacpp": "llama.cpp",
+        "openai": "openai-compatible",
+        "openai_compatible": "openai-compatible",
+    }
+    return aliases.get(stripped, stripped)
 
 
 CORE_STAGES = ("planner", "tool_matcher", "synthesizer")
@@ -37,12 +64,15 @@ class StageProviders:
         config: OrchestrationConfig,
         context_length: int | None = None,
         max_output_tokens: int | None = None,
+        base_url: str | None = None,
     ) -> None:
         self._config = config
         self._default_model = default_model
         self._provider = provider
+        self._base_url = base_url
         self._cache: dict[
-            tuple[str, str, int, int, float | None], ProviderClient
+            tuple[str, str, int, int, float | None, str | None],
+            ProviderClient,
         ] = {}
 
         self._roles = {
@@ -89,15 +119,84 @@ class StageProviders:
         )
 
     def client(self, stage: str) -> ProviderClient:
-        """The client for one role, at its startup-resolved settings."""
+        """The client for one role, at its startup-resolved settings.
+
+        If a role pins a model that the configured local server does
+        not report (or a llama.cpp role path that does not exist), fall
+        back to the session default model — so auto-discovered/wizard
+        provider choices are not broken by a stale per-role model name
+        left in mcpeanut.yaml.
+        """
 
         role = self._roles[stage]
-        return self._create(
+        model = self._startup_model(stage)
+        provider_kind = _normalize_provider(self._provider)
+
+        if (
+            role.model
+            and role.model != self._default_model
+            and provider_kind == "llama.cpp"
+            and not _model_path_exists(role.model)
+        ):
+            if _model_path_exists(self._default_model):
+                _logger.info(
+                    "Pinned role model file is missing; using default.",
+                    extra={
+                        "event": "role_model_fallback",
+                        "stage": stage,
+                        "configured_model": role.model,
+                        "fallback_model": self._default_model,
+                    },
+                )
+                model = self._default_model
+
+        client = self._create(
             provider=self._provider,
-            model=self._startup_model(stage),
+            model=model,
             limits=self._limits[stage],
             temperature=self._temperature_for(role),
         )
+
+        if (
+            role.model
+            and model == role.model
+            and role.model != self._default_model
+            and provider_kind in ("ollama", "openai-compatible")
+        ):
+            available: list[str] = []
+            try:
+                reported = getattr(client, "models", None)
+                if callable(reported):
+                    available = list(reported())
+                elif reported is not None:
+                    available = list(reported)
+            except Exception:
+                available = []
+
+            if available and model not in available:
+                fallback = (
+                    self._default_model
+                    if self._default_model in available
+                    else available[0]
+                )
+                if fallback and fallback != model:
+                    _logger.info(
+                        "Pinned role model unavailable on provider; "
+                        "using available model.",
+                        extra={
+                            "event": "role_model_fallback",
+                            "stage": stage,
+                            "configured_model": model,
+                            "fallback_model": fallback,
+                        },
+                    )
+                    client = self._create(
+                        provider=self._provider,
+                        model=fallback,
+                        limits=self._limits[stage],
+                        temperature=self._temperature_for(role),
+                    )
+        return client
 
     def _temperature_for(self, role) -> float | None:
         if role.temperature is not None:
@@ -160,6 +259,7 @@ class StageProviders:
             context_length,
             max_output_tokens,
             temperature,
+            self._base_url,
         )
 
         cached = self._cache.get(key)
@@ -171,6 +271,7 @@ class StageProviders:
             context_length=context_length,
             max_output_tokens=max_output_tokens,
             temperature=temperature,
+            base_url=self._base_url,
         )
 
         client = create_provider(provider, settings)

@@ -28,7 +28,11 @@ from peanut_core.stop import StopRequest, StopRequested
 from peanut_tools import ToolRegistry, ToolExecutor
 from ..config import CLI_COLUMNS, DEFAULT_MODEL, DEFAULT_PROVIDER, MAX_TOOL_RESULT_CHARS, MIN_COLUMNS, get_user_setting
 from mcpeanut.feedback import FileFeedbackSink
+from mcpeanut.builtin_tools import register_builtin_tools
 from mcpeanut.internal_tools import InternalState, register_system_info_tools
+from mcpeanut.local_discovery import discover_local_models
+from mcpeanut.provider_setup import resolve_provider_selection
+from mcpeanut.provider_wizard import run_provider_wizard
 from peanut_logging import configure_app_logging, get_logger
 from peanut_mcp import MCPServerManager
 from ..orchestration import Orchestrator
@@ -65,7 +69,16 @@ def _start_and_get_tools(mcp: MCPServerManager) -> ToolRegistry:
     return ToolRegistry.from_mcp(mcp_tools)
 
 
-def _build_orchestrator(args, *, mcp, tools, resolved_provider, resolved_model, logging_config) -> Orchestrator:
+def _build_orchestrator(
+    args,
+    *,
+    mcp,
+    tools,
+    resolved_provider,
+    resolved_model,
+    logging_config,
+    base_url=None,
+) -> Orchestrator:
     """Construct the orchestration pipeline from resolved CLI args.
 
     One-shot (--orchestrate) and interactive modes both need one;
@@ -82,6 +95,7 @@ def _build_orchestrator(args, *, mcp, tools, resolved_provider, resolved_model, 
         context_length=args.context_length,
         max_output_tokens=args.max_output_tokens,
         training_examples_path=args.training_examples,
+        base_url=base_url,
     )
 
 
@@ -306,37 +320,79 @@ def main() -> int:
 
     # Checked here rather than with argparse `choices`, which
     # would force the provider registry to be built while the
-    # parser is being constructed.
-    if args.provider.strip().lower() not in available_providers():
+    # parser is being constructed. An omitted --provider is resolved
+    # later from persisted settings or local discovery.
+    if (
+        args.provider is not None
+        and args.provider.strip().lower() not in available_providers()
+    ):
         parser.error(
             f"Unknown --provider {args.provider!r}. Available: "
             + ", ".join(available_providers())
         )
 
-    # Resolve provider/model: CLI flag > user setting > mcpeanut.yaml default.
-    resolved_provider = args.provider or get_user_setting("llm.provider")
-    resolved_model = args.model or get_user_setting("llm.model")
-    if not resolved_provider:
-        resolved_provider = DEFAULT_PROVIDER
-    if not resolved_model:
-        resolved_model = DEFAULT_MODEL
+    if args.base_url is not None:
+        stripped_url = args.base_url.strip()
+        if not stripped_url.lower().startswith(("http://", "https://")):
+            parser.error(
+                "--base-url must be an http:// or https:// URL."
+            )
+
+    # Resolve static provider/model: CLI flag > user setting > mcpeanut.yaml
+    # default. Auto-discovery / the setup wizard runs after introspection
+    # flags (--tools, --tools-json) have had their chance to exit.
+    user_provider = get_user_setting("llm.provider")
+    user_model = get_user_setting("llm.model")
+    user_base_url = get_user_setting("llm.base_url")
+    resolved_provider = args.provider or user_provider or DEFAULT_PROVIDER
+    resolved_model = args.model or user_model or DEFAULT_MODEL
+    resolved_base_url = args.base_url or user_base_url
 
     # --list-models: list available models from the provider and exit.
     if args.list_models:
-        try:
-            client = create_provider(
-                resolved_provider,
-                ModelSettings(model=resolved_model),
+        if (
+            args.provider
+            or args.model
+            or args.base_url
+            or user_provider
+            or user_base_url
+        ):
+            try:
+                client = create_provider(
+                    resolved_provider,
+                    ModelSettings(
+                        model=resolved_model,
+                        base_url=resolved_base_url,
+                    ),
+                )
+                models = _provider_models(client)
+            except Exception as exc:  # pragma: no cover - defensive
+                output.error(
+                    f"Could not list models for provider "
+                    f"{resolved_provider!r}: {exc}"
+                )
+                return 1
+            output.info(
+                f"Available models for provider {resolved_provider}:"
             )
-            models = _provider_models(client)
-        except Exception as exc:  # pragma: no cover - defensive
-            output.error(
-                f"Could not list models for provider {resolved_provider!r}: {exc}"
+            for m in models:
+                output.info(f"  {m}")
+            return 0
+
+        discovered = discover_local_models()
+        if not discovered:
+            output.info(
+                "No local model servers were found. Run mcpeanut in "
+                "an interactive terminal to configure a provider."
             )
             return 1
-        output.info(f"Available models for provider {resolved_provider}:")
-        for m in models:
-            output.info(f"  {m}")
+        for endpoint in discovered:
+            output.info(
+                f"{endpoint.label} ({endpoint.provider}, "
+                f"{endpoint.base_url}):"
+            )
+            for m in endpoint.models:
+                output.info(f"  {m}")
         return 0
 
     logging_config = _build_logging_config(args)
@@ -355,16 +411,19 @@ def main() -> int:
     )
 
     mcp = MCPServerManager()
+    if server_configs:
+        mcp.load_servers(server_configs)
 
-    mcp.load_servers(server_configs)
-
-    # Built-in self-knowledge tools (system_info.*): registered on
-    # the manager before startup so they are part of the very first
-    # tool listing, and survive /reload like any other server's.
+    # Built-in workspace tools and self-knowledge tools (workspace.*,
+    # system_info.*): registered before startup so they are part of
+    # the very first tool listing and survive /reload. They make
+    # mcpeanut usable with no external MCP servers at all.
+    register_builtin_tools(mcp)
     internal_state = InternalState(
         provider=resolved_provider,
         model=resolved_model,
         servers_file=get_resolved_server_file(),
+        base_url=resolved_base_url,
     )
     register_system_info_tools(mcp, internal_state)
 
@@ -424,6 +483,44 @@ def main() -> int:
             return 0
 
 
+        # ----------------------------------------------------
+        # Provider resolution: explicit flags > saved config >
+        # local model discovery > interactive setup wizard.
+        # ----------------------------------------------------
+
+        selection = resolve_provider_selection(
+            explicit_provider=args.provider,
+            explicit_model=args.model,
+            explicit_base_url=args.base_url,
+            user_provider=user_provider,
+            user_model=user_model,
+            user_base_url=user_base_url,
+            discover_fn=discover_local_models,
+            wizard_fn=(
+                (lambda: run_provider_wizard())
+                if sys.stdin.isatty()
+                else None
+            ),
+        )
+
+        if selection is None:
+            output.error(
+                "No local model provider was found and none is configured. "
+                "Start an interactive terminal to run the setup wizard, or "
+                "pass --provider/--model/--base-url explicitly."
+            )
+            return 2
+
+        resolved_provider = selection.provider
+        resolved_model = selection.model
+        resolved_base_url = selection.base_url
+        internal_state.provider = resolved_provider
+        internal_state.model = resolved_model
+        internal_state.base_url = resolved_base_url
+
+        if selection.note:
+            output.info(selection.note)
+
         executor = ToolExecutor(
             mcp=mcp,
             registry=tools,
@@ -449,6 +546,7 @@ def main() -> int:
                             resolved_provider=resolved_provider,
                             resolved_model=resolved_model,
                             logging_config=logging_config,
+                            base_url=resolved_base_url,
                         )
                         output.verbosity(1, "Orchestration pipeline enabled.")
                         result = orchestrator.run(args.prompt, stop=stop)
@@ -483,6 +581,7 @@ def main() -> int:
                             provider=resolved_provider,
                             executor=executor,
                             stop=stop,
+                            base_url=resolved_base_url,
                         )
             except StopRequested as exc:
                 output.error("Stopped the current request.")
@@ -526,6 +625,7 @@ def main() -> int:
             resolved_provider=resolved_provider,
             resolved_model=resolved_model,
             logging_config=logging_config,
+            base_url=resolved_base_url,
         )
         output.verbosity(1, "Orchestration pipeline enabled.")
 
@@ -548,6 +648,7 @@ def main() -> int:
             ntfy_server=parse_url(args.ntfy_server),
             executor=executor,
             stop_key=args.stop_key,
+            base_url=resolved_base_url,
         )
 
         return 0

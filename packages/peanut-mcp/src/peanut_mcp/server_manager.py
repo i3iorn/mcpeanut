@@ -173,6 +173,15 @@ class MCPServerManager:
 
         failures: list[tuple[str, str]] = []
 
+        if not self._clients:
+            self._failed_servers = set()
+            self._start_failures = []
+            _logger.info(
+                "No external MCP servers configured; using built-in tools only.",
+                extra={"event": "mcp_no_external_servers"},
+            )
+            return failures
+
         def _start_one(name: str, client: MCPClient) -> tuple[str, str | None]:
             try:
                 client.start()

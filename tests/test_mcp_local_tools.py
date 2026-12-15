@@ -110,3 +110,20 @@ def test_first_local_server_wins_a_name_collision():
 
     assert listed == ["shared.tool"]
     assert manager.call_tool("shared.tool", {}).text == "first"
+
+
+def test_start_with_no_external_servers_keeps_local_tools_available():
+    manager = MCPServerManager()
+    manager.register_local_tools(
+        "system_info",
+        [text_tool("system_info.info")],
+        {"system_info.info": ok_handler("local ok")},
+    )
+
+    assert manager.start() == []
+    assert manager.start_failures == []
+    assert [tool["name"] for tool in manager.list_tools()] == [
+        "system_info.info"
+    ]
+    assert manager.call_tool("system_info.info", {}).text == "local ok"
+    manager.close(verbose=False)

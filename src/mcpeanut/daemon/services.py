@@ -5,9 +5,10 @@ a pure factory (config in, :class:`DaemonServices` out) that tests
 can call without signals, sockets, or a running daemon. The daemon
 class keeps only lifecycle + IPC dispatch.
 
-When MCP server config and an LLM provider are available, the
-engine is wired with ``McPeanutPatchHandler`` for real agent-driven
-file edits; otherwise it falls back to ``NullPatchHandler``
+When an LLM provider is available, the engine is wired with
+``McPeanutPatchHandler`` for real agent-driven file edits; built-in
+workspace tools exist even without external MCP servers. Without a
+configured provider/model it falls back to ``NullPatchHandler``
 (plan-only mode).
 """
 
@@ -23,6 +24,11 @@ from peanut_providers import ProviderError
 from peanut_tools import ToolExecutor, ToolRegistry
 
 from mcpeanut.agent import AgentConfig
+from mcpeanut.builtin_tools import register_builtin_tools
+from mcpeanut.internal_tools import (
+    InternalState,
+    register_system_info_tools,
+)
 from mcpeanut.coding import CodingEngine, NullPatchHandler, TaskStateStore
 from mcpeanut.config import MAX_TOOL_RESULT_CHARS, get_user_setting, load_server_configs
 from mcpeanut.daemon.alerts import DEFAULT_NTFY_SERVER, DisturbanceAlerter
@@ -99,6 +105,7 @@ def build_services(
     remote_servers: Optional[list[str]] = None,
     provider: Optional[str] = None,
     model: Optional[str] = None,
+    base_url: Optional[str] = None,
     max_workers: int = 2,
     ntfy_topic: Optional[str] = None,
     ntfy_server: str = DEFAULT_NTFY_SERVER,
@@ -111,8 +118,11 @@ def build_services(
         enable_consistency=True,
     )
 
-    # MCP servers + tool registry + tool executor
-    mcp: Optional[MCPServerManager] = None
+    # MCP servers + built-in tools + tool registry + tool executor.
+    # Built-in workspace/system_info tools are always registered, so
+    # the daemon still has a usable executor when no external server
+    # (and no servers-file) is configured.
+    mcp: Optional[MCPServerManager] = MCPServerManager()
     server_configs = _resolve_server_configs(
         servers_file=servers_file,
         server=server,
@@ -120,17 +130,23 @@ def build_services(
         workspace=workspace,
         remote_servers=remote_servers,
     )
-    tool_executor: Optional[ToolExecutor] = None
     if server_configs:
-        mcp = MCPServerManager()
         mcp.load_servers(server_configs)
-        mcp.start()
-        tools = ToolRegistry.from_mcp(mcp.list_tools())
-        tool_executor = ToolExecutor(
-            mcp=mcp,
-            registry=tools,
-            max_result_chars=MAX_TOOL_RESULT_CHARS,
-        )
+    register_builtin_tools(mcp, root=workspace)
+    internal_state = InternalState(
+        provider=provider or "",
+        model=model or "",
+        servers_file=servers_file,
+        base_url=base_url,
+    )
+    register_system_info_tools(mcp, internal_state)
+    mcp.start()
+    tools = ToolRegistry.from_mcp(mcp.list_tools())
+    tool_executor = ToolExecutor(
+        mcp=mcp,
+        registry=tools,
+        max_result_chars=MAX_TOOL_RESULT_CHARS,
+    )
 
     # LLM provider + patch handler (plan-only fallback)
     patch_handler = NullPatchHandler()
@@ -142,6 +158,7 @@ def build_services(
                 executor=tool_executor,
                 version_store=version_store,
                 agent_config=AgentConfig(),
+                base_url=base_url,
             )
             _logger.info(
                 "agent patch handler active",

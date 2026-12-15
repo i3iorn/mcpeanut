@@ -1,15 +1,13 @@
 """Built-in ``system_info`` tools: MCPeanut answering questions about itself.
 
-Every other tool comes from an external MCP server, so until now
-the agent could not answer "is the daemon running?" or "which
-model am I using?" — it hallucinated a ``system_info`` tool that
-did not exist and the orchestrator reported the missing result as
-a failure. These tools are registered on the MCPServerManager as
-local (in-process) tools via
-:meth:`peanut_mcp.MCPServerManager.register_local_tools`, so they
-flow through the same registry/executor plumbing as external tools
-— including across ``/reload`` — in both the plain agent loop and
-the orchestrator.
+These are registered on the MCPServerManager as local (in-process)
+tools via :meth:`peanut_mcp.MCPServerManager.register_local_tools`
+alongside the built-in ``workspace.*`` tools (see
+:mod:`mcpeanut.builtin_tools`), so they flow through the same
+registry/executor plumbing as external tools — including across
+``/reload`` — in both the plain agent loop and the orchestrator. They
+are always available, even when no external MCP server or servers-file
+is configured.
 
 Handlers report the daemon and configuration *as they are now*:
 the daemon is probed over IPC on every call, and user settings are
@@ -49,6 +47,7 @@ class InternalState:
     provider: str = ""
     model: str = ""
     servers_file: str | None = None
+    base_url: str | None = None
 
 
 def _result(payload: dict[str, Any]) -> MCPToolResult:
@@ -142,6 +141,7 @@ def register_system_info_tools(
                 "provider": state.provider,
                 "model": state.model,
             },
+            "base_url": state.base_url,
             "servers_file": state.servers_file,
             "daemon": dataclasses.asdict(DaemonConfig.load()),
             "logging": dataclasses.asdict(load_logging_config()),
@@ -268,6 +268,11 @@ def register_system_info_tools(
                 model=settings_model,
                 context_length=4096,
                 max_output_tokens=256,
+                base_url=(
+                    state.base_url
+                    if canonical == state.provider
+                    else None
+                ),
             ),
         )
 
@@ -328,8 +333,8 @@ def register_system_info_tools(
             "name": "system_info.list_tools",
             "description": (
                 "List every tool currently available to call — "
-                "tools from all running MCP servers plus the "
-                "built-in system_info tools — with names and "
+                "built-in workspace/system_info tools plus tools "
+                "from all running MCP servers — with names and "
                 "descriptions."
             ),
             "inputSchema": {"type": "object", "properties": {}},

@@ -36,6 +36,11 @@ class ModelSettings:
     max_output_tokens: int = _DEFAULT_MAX_OUTPUT_TOKENS
     request_timeout: float = _DEFAULT_REQUEST_TIMEOUT
 
+    # Endpoint URL for HTTP model providers (e.g. Ollama or an
+    # OpenAI-compatible server). None lets the adapter use its default
+    # local address; local llama.cpp ignores this field.
+    base_url: str | None = None
+
     # Sampling temperature; None leaves the provider's default in
     # place. Adapters that expose temperature (Ollama does) map it
     # to their `options` block; others ignore it.
@@ -67,6 +72,16 @@ class ModelSettings:
             raise ValueError(
                 "request_timeout must be greater than zero."
             )
+
+        if self.base_url is not None:
+            stripped = self.base_url.strip()
+            if not stripped or not stripped.lower().startswith(
+                ("http://", "https://")
+            ):
+                raise ValueError(
+                    "base_url must be an http:// or https:// URL, or None."
+                )
+            object.__setattr__(self, "base_url", stripped.rstrip("/"))
 
         if self.temperature is not None and not (
             0.0 <= self.temperature <= 2.0

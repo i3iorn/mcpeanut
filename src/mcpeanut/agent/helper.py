@@ -17,6 +17,7 @@ def run_agent(
     max_output_tokens: int,
     provider: str,
     stop: StopRequest | None = None,
+    base_url: str | None = None,
 ) -> str:
     """Run an MCPeanut runner for a single prompt."""
 
@@ -26,6 +27,7 @@ def run_agent(
             model=model,
             context_length=context_length,
             max_output_tokens=max_output_tokens,
+            base_url=base_url,
         ),
     )
 

@@ -46,6 +46,22 @@ class UserOption:
     validate: Callable[[str], None] | None = None
 
 
+def _validate_base_url(value: str) -> None:
+    """Catch an invalid persisted provider endpoint URL early."""
+
+    from urllib.parse import urlparse
+
+    stripped = value.strip()
+    try:
+        parsed = urlparse(stripped)
+    except ValueError as exc:
+        raise ValueError(f"'{value}' is not a valid URL: {exc}") from exc
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError(
+            f"'{value}' must be an http:// or https:// URL with a host."
+        )
+
+
 def _validate_servers_file_path(value: str) -> None:
     """Catch a bad --servers-file path at `config set` time.
 
@@ -93,6 +109,16 @@ USER_OPTIONS: dict[str, UserOption] = {
                 "Default LLM model name used by the daemon and "
                 "one-shot runs."
             ),
+        ),
+        UserOption(
+            cli_key="llm.base_url",
+            yaml_key="llm.base_url",
+            description=(
+                "Default model-provider endpoint URL (for Ollama or "
+                "an OpenAI-compatible local server, e.g. "
+                "http://127.0.0.1:8080)."
+            ),
+            validate=_validate_base_url,
         ),
     )
 }

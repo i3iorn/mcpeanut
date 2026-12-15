@@ -245,21 +245,33 @@ def _add_model_arguments(
 
     parser.add_argument(
         "--provider",
-        default=DEFAULT_PROVIDER,
+        default=None,
         metavar="NAME",
         help=(
-            "Model backend to run every model call through "
-            f"(default: {DEFAULT_PROVIDER}). Pass an unknown "
-            "name to see the ones available."
+            "Model backend to run every model call through. "
+            f"Default: {DEFAULT_PROVIDER}, or an auto-discovered "
+            "local provider/model."
         ),
     )
 
     parser.add_argument(
         "--model",
-        default=DEFAULT_MODEL,
+        default=None,
         help=(
-            f"Model name, as the selected --provider spells it "
-            f"(default: {DEFAULT_MODEL})"
+            "Model name, as the selected --provider spells it "
+            f"(default: {DEFAULT_MODEL}, or discovered automatically)."
+        ),
+    )
+
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        metavar="URL",
+        help=(
+            "Endpoint URL for an HTTP provider (Ollama or an "
+            "OpenAI-compatible local server), e.g. "
+            "http://127.0.0.1:8080. Usually auto-discovered or "
+            "configured by the setup wizard."
         ),
     )
 
@@ -276,7 +288,9 @@ def _add_server_arguments(
 ) -> None:
     """Where MCP tools come from: a local subprocess, a
     servers-file, or remote entries. See cli/base.py for how these
-    combine and which takes precedence."""
+    combine and which takes precedence. All server flags are
+    optional: built-in workspace/system_info tools are always
+    available even without an external MCP server."""
 
     parser.add_argument(
         "--server",
@@ -313,8 +327,10 @@ def _add_server_arguments(
         "--servers-file",
         default=None,
         help=(
-            "Path to a JSON file registering one or more local "
-            "and/or remote MCP servers. When given, --server/"
+            "Optional path to a JSON file registering one or more local "
+            "and/or remote MCP servers. When omitted, mcpeanut runs with "
+            "its built-in workspace/system_info tools (or a persisted "
+            "servers-file default, if set). When given, --server/"
             "--server-arg/--cwd are ignored. See config/__init__.py for "
             "the file format."
         ),

@@ -166,6 +166,13 @@ class AgentRunner:
             model = self.agent.get_model_name()
             if model:
                 self.internal_state.model = model
+            provider_config = getattr(
+                getattr(self.agent, "provider", None), "config", None
+            )
+            if provider_config is not None:
+                self.internal_state.base_url = getattr(
+                    provider_config, "base_url", None
+                )
 
         if handler is None:
             return

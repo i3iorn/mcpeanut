@@ -63,10 +63,12 @@ class Orchestrator:
         max_output_tokens: int | None = None,
         training_examples_path: str | None = None,
         tool_policy: ToolPolicy | None = None,
+        base_url: str | None = None,
     ) -> None:
         self.tools = tools
         self.config = config
         self.provider = provider
+        self.base_url = base_url
         self.tool_policy = tool_policy or ToolPolicy(
             allow=TOOL_ALLOWLIST,
             deny=TOOL_DENYLIST,
@@ -88,6 +90,7 @@ class Orchestrator:
             config=config,
             context_length=context_length,
             max_output_tokens=max_output_tokens,
+            base_url=base_url,
         )
 
         self.planner = Planner(

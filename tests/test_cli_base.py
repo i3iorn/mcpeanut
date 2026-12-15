@@ -94,12 +94,16 @@ def test_cwd_without_server_is_rejected():
         _build_server_configs(args, FakeParser())
 
 
-def test_no_server_flags_and_no_persisted_setting_is_rejected():
+def test_no_server_flags_and_no_persisted_setting_uses_builtin_tools_only():
+    import mcpeanut.cli.base as cli_base
 
+    cli_base._RESOLVED_SERVER_FILE = "stale.json"
     args = base_args()
 
-    with pytest.raises(ParserError, match="No MCP servers configured"):
-        _build_server_configs(args, FakeParser())
+    configs = _build_server_configs(args, FakeParser())
+
+    assert configs == []
+    assert cli_base.get_resolved_server_file() is None
 
 
 def test_falls_back_to_the_persisted_servers_file_when_nothing_else_is_given(

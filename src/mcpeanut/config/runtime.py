@@ -32,6 +32,8 @@ _LLM_SYNTHESIZER = _loader.section(_LLM, "synthesizer")
 _AGENT_LOOP = _loader.section(_RAW, "agent_loop")
 _PIPELINE_SECTION = _loader.section(_RAW, "pipeline")
 _TOOLS_SECTION = _loader.section(_RAW, "tools")
+_BUILTIN_TOOLS_SECTION = _loader.section(_RAW, "builtin_tools")
+_LOCAL_DISCOVERY_SECTION = _loader.section(_RAW, "local_discovery")
 _INTERACTIVE_SECTION = _loader.section(_RAW, "interactive")
 _DISPLAY = _loader.section(_RAW, "display")
 _LOGGING_SECTION = _loader.section(_RAW, "logging")
@@ -43,6 +45,8 @@ _SECTION_NAMES = {
     "_AGENT_LOOP": "agent_loop",
     "_PIPELINE_SECTION": "pipeline",
     "_TOOLS_SECTION": "tools",
+    "_BUILTIN_TOOLS_SECTION": "builtin_tools",
+    "_LOCAL_DISCOVERY_SECTION": "local_discovery",
     "_INTERACTIVE_SECTION": "interactive",
     "_DISPLAY": "display",
     "_LOGGING_SECTION": "logging",
@@ -129,6 +133,14 @@ _SCALAR_NAMES = (
     "TOOL_ALLOWLIST",
     "TOOL_DENYLIST",
     "REQUIRE_TOOL_APPROVAL_FOR_MUTATIONS",
+    "BUILTIN_LIST_MAX_ENTRIES",
+    "BUILTIN_READ_MAX_LINES",
+    "BUILTIN_READ_MAX_CHARS",
+    "BUILTIN_SEARCH_MAX_RESULTS",
+    "BUILTIN_SEARCH_MAX_FILE_BYTES",
+    "BUILTIN_IGNORED_DIRS",
+    "LOCAL_DISCOVERY_TIMEOUT",
+    "LOCAL_DISCOVERY_ENDPOINTS",
     "STOP_KEY",
     "SHOW_STATUS_BAR",
 )
@@ -212,6 +224,69 @@ def _apply_scalars() -> None:
     g["REQUIRE_TOOL_APPROVAL_FOR_MUTATIONS"] = bool(
         _require(_TOOLS_SECTION, "require_approval_for_mutations", "tools")
     )
+
+    # Built-in (in-process) workspace tools work without external
+    # MCP servers; their caps live here like every other default.
+    g["BUILTIN_LIST_MAX_ENTRIES"] = _require(
+        _BUILTIN_TOOLS_SECTION, "list_max_entries", "builtin_tools"
+    )
+    g["BUILTIN_READ_MAX_LINES"] = _require(
+        _BUILTIN_TOOLS_SECTION, "read_max_lines", "builtin_tools"
+    )
+    g["BUILTIN_READ_MAX_CHARS"] = _require(
+        _BUILTIN_TOOLS_SECTION, "read_max_chars", "builtin_tools"
+    )
+    g["BUILTIN_SEARCH_MAX_RESULTS"] = _require(
+        _BUILTIN_TOOLS_SECTION, "search_max_results", "builtin_tools"
+    )
+    g["BUILTIN_SEARCH_MAX_FILE_BYTES"] = _require(
+        _BUILTIN_TOOLS_SECTION, "search_max_file_bytes", "builtin_tools"
+    )
+    g["BUILTIN_IGNORED_DIRS"] = tuple(
+        str(item)
+        for item in _require(
+            _BUILTIN_TOOLS_SECTION, "ignored_dirs", "builtin_tools"
+        )
+    )
+
+    # Local model-server discovery endpoints, probed in order.
+    g["LOCAL_DISCOVERY_TIMEOUT"] = float(
+        _require(
+            _LOCAL_DISCOVERY_SECTION, "probe_timeout", "local_discovery"
+        )
+    )
+    raw_endpoints = _require(
+        _LOCAL_DISCOVERY_SECTION, "endpoints", "local_discovery"
+    )
+    if not isinstance(raw_endpoints, list):
+        raise RuntimeError(
+            "local_discovery.endpoints in mcpeanut.yaml must be a list."
+        )
+    endpoints: list[dict[str, str]] = []
+    for entry in raw_endpoints:
+        if not isinstance(entry, dict):
+            raise RuntimeError(
+                "Each local_discovery.endpoints entry must be a mapping."
+            )
+        url = str(entry.get("url", "")).strip().rstrip("/")
+        if not url.lower().startswith(("http://", "https://")):
+            raise RuntimeError(
+                "local_discovery endpoint url must start with http:// "
+                f"or https://, got {url!r}."
+            )
+        protocol = str(entry.get("protocol", "auto")).strip().lower()
+        if protocol not in ("auto", "ollama", "openai"):
+            raise RuntimeError(
+                "local_discovery endpoint protocol must be auto, "
+                f"ollama, or openai, got {protocol!r}."
+            )
+        label = str(
+            entry.get("label") or entry.get("name") or url
+        ).strip()
+        endpoints.append(
+            {"label": label, "url": url, "protocol": protocol}
+        )
+    g["LOCAL_DISCOVERY_ENDPOINTS"] = tuple(endpoints)
 
     g["STOP_KEY"] = _require(_INTERACTIVE_SECTION, "stop_key", "interactive")
     g["SHOW_STATUS_BAR"] = _require(

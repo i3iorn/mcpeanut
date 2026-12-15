@@ -33,20 +33,23 @@ def _build_server_configs(
     parser: argparse.ArgumentParser,
 ) -> list[ServerConfig]:
     """
-    Resolve the list of MCP servers to connect to from CLI args.
+    Resolve the list of external MCP servers to connect to from CLI args.
 
-    mcpeanut has no built-in default server: at least one of
-    --servers-file, --server, or --remote must be given.
-    --servers-file takes priority over --server/--server-arg/
-    --cwd; --remote can be layered on top of either.
+    External servers are OPTIONAL: mcpeanut always ships built-in
+    in-process workspace/system_info tools, so no --servers-file,
+    --server, or --remote flag is required to run. --servers-file
+    takes priority over --server/--server-arg/--cwd; --remote can be
+    layered on top of either.
 
-    If NONE of those are given at all, fall back to the
-    persisted `servers-file` user setting (see
-    `mcpeanut config set servers-file <path>`), if one is set.
+    If NONE of those are given at all, fall back to the persisted
+    `servers-file` user setting (see `mcpeanut config set
+    servers-file <path>`), if one is set. Otherwise return [] so the
+    caller starts with built-in tools only.
     """
 
     configs: list[ServerConfig] = []
     global _RESOLVED_SERVER_FILE
+    _RESOLVED_SERVER_FILE = None
 
     if args.servers_file:
 
@@ -114,12 +117,9 @@ def _build_server_configs(
         )
 
     if not configs:
-        parser.error(
-            "No MCP servers configured. Use --servers-file, "
-            "--server (with --server-arg/--cwd as needed), and/or "
-            "--remote NAME=URL to register at least one MCP server, "
-            "or persist a default with "
-            "`mcpeanut config set servers-file <path>`."
+        _logger.info(
+            "No external MCP servers configured; using built-in tools only.",
+            extra={"event": "no_external_mcp_servers"},
         )
 
     return configs

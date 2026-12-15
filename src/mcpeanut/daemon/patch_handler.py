@@ -240,6 +240,7 @@ def build_patch_handler(
     version_store: VersionStore,
     *,
     agent_config: Optional[AgentConfig] = None,
+    base_url: Optional[str] = None,
 ) -> McPeanutPatchHandler:
     """Factory: build a :class:`McPeanutPatchHandler` from config values.
 
@@ -249,7 +250,7 @@ def build_patch_handler(
     """
     provider = create_provider(
         provider_name,
-        ModelSettings(model=model),
+        ModelSettings(model=model, base_url=base_url),
     )
     return McPeanutPatchHandler(
         provider=provider,

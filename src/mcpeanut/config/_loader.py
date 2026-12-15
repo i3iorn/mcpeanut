@@ -57,9 +57,9 @@ def resolve_config_dir() -> Path:
 
 
 VALID_TOP_KEYS = {
-    "llm", "agent_loop", "pipeline", "tools",
-    "interactive", "display", "logging", "system_prompt",
-    "coding", "verification", "daemon", "prompts",
+    "llm", "agent_loop", "pipeline", "tools", "builtin_tools",
+    "local_discovery", "interactive", "display", "logging",
+    "system_prompt", "coding", "verification", "daemon", "prompts",
 }
 
 def load_raw_config() -> dict[str, Any]:

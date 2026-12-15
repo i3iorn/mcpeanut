@@ -8,6 +8,7 @@ from ..config import (
     DEFAULT_CONTEXT_LENGTH,
     DEFAULT_MAX_OUTPUT_TOKENS,
     DEFAULT_PROVIDER,
+    get_user_setting,
 )
 from mcpeanut.evaluation import (
     EvalDatasetError,
@@ -66,6 +67,14 @@ def build_eval_parser() -> argparse.ArgumentParser:
         default=DEFAULT_PROVIDER,
         metavar="NAME",
         help=f"Model backend to run through (default: {DEFAULT_PROVIDER}).",
+    )
+
+    parser.add_argument(
+        "--base-url",
+        default=None,
+        metavar="URL",
+        help="Endpoint URL for an HTTP provider (Ollama or "
+        "OpenAI-compatible local server).",
     )
 
     parser.add_argument(
@@ -201,6 +210,7 @@ def run_eval_command(argv: list[str]) -> int:
         return 1
 
     model = args.model or _default_tool_matcher_model()
+    base_url = args.base_url or get_user_setting("llm.base_url")
 
     provider = create_provider(
         args.provider,
@@ -208,6 +218,7 @@ def run_eval_command(argv: list[str]) -> int:
             model=model,
             context_length=DEFAULT_CONTEXT_LENGTH,
             max_output_tokens=DEFAULT_MAX_OUTPUT_TOKENS,
+            base_url=base_url,
         ),
     )
 

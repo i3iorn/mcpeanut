@@ -289,13 +289,16 @@ def test_a_stop_during_a_tool_call_breaks_out_before_the_next_model_call():
         config=AgentConfig(max_iterations=5),
     )
 
-    with pytest.raises(StopRequested):
+    with pytest.raises(StopRequested) as exc_info:
         agent.run("go", stop=stop)
 
     # The tool call that was already in flight completed...
     assert [name for name, _ in mcp.calls] == ["search"]
     # ...but the loop stopped instead of paying for another model call.
     assert len(provider.calls) == 1
+    # Partial work gathered before the stop is attached for display.
+    assert exc_info.value.partial_answer
+    assert "search ran" in exc_info.value.partial_answer
 
 
 class FlakyThenHealthyMCP:

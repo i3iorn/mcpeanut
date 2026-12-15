@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 from peanut_logging import get_logger
-from peanut_core.stop import StopRequest
+from peanut_core.stop import StopRequest, StopRequested
 
 if TYPE_CHECKING:
     from .agent import Agent
@@ -21,9 +21,9 @@ _FINAL_ANSWER_NUDGE = (
 )
 
 _NO_PROGRESS_NUDGE = (
-    "The same tool calls were repeated without making progress. Provide "
-    "your best final answer using the information already gathered. Do "
-    "not call any more tools."
+    "The same tool calls were repeated without making progress. If you hit "
+    "a blocker, briefly explain it, then provide your best final answer "
+    "using the information already gathered. Do not call any more tools."
 )
 
 _DUPLICATE_CALL_WARNING = (
@@ -78,8 +78,7 @@ class AgentLoop:
         no_progress_streak = 0
 
         for iteration in range(max_iterations):
-            if stop is not None:
-                stop.raise_if_requested()
+            self._raise_if_stopped(agent, stop)
 
             self._set_budget_context(agent, iteration, max_iterations)
 
@@ -100,12 +99,17 @@ class AgentLoop:
                         skip_ids[call.id] = _DUPLICATE_CALL_WARNING
 
                 all_repeated = len(skip_ids) == len(response.tool_calls)
-                agent.tool_runner.run_tool_calls(
-                    response,
-                    agent.conversation,
-                    stop=stop,
-                    skip_ids=skip_ids,
-                )
+                try:
+                    agent.tool_runner.run_tool_calls(
+                        response,
+                        agent.conversation,
+                        stop=stop,
+                        skip_ids=skip_ids,
+                    )
+                except StopRequested:
+                    raise StopRequested(
+                        partial_answer=self._partial_answer_text(agent)
+                    )
                 seen_tool_signatures.update(signatures)
 
                 if all_repeated:
@@ -208,7 +212,7 @@ class AgentLoop:
         nudge: str,
     ) -> AgentResult:
         if stop is not None:
-            stop.raise_if_requested()
+            self._raise_if_stopped(agent, stop)
 
         agent.conversation.add_context(
             {
@@ -276,6 +280,32 @@ class AgentLoop:
             spinner=spinner,
             nudge=_FINAL_ANSWER_NUDGE,
         )
+
+    @staticmethod
+    def _raise_if_stopped(agent: "Agent", stop: StopRequest | None) -> None:
+        if stop is None or not stop.requested:
+            return
+        raise StopRequested(
+            partial_answer=AgentLoop._partial_answer_text(agent)
+        )
+
+    @staticmethod
+    def _partial_answer_text(agent: "Agent") -> str | None:
+        """Best-effort summary of work completed before a stop."""
+
+        messages = agent.conversation.messages
+        lines: list[str] = []
+        for message in messages[-6:]:
+            role = message.get("role")
+            content = str(message.get("content") or "").strip()
+            if role == "assistant" and content:
+                lines.append(f"Assistant: {content[:500]}")
+            elif role == "tool" and content:
+                name = message.get("name") or "tool"
+                lines.append(f"Tool {name}: {content[:300]}")
+        if not lines:
+            return None
+        return "Partial progress before stop:\n" + "\n".join(lines)
 
     @staticmethod
     def _fallback_final_message(

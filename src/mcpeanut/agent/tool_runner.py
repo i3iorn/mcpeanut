@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import json
 from dataclasses import dataclass
+from typing import Any
 
 from peanut_logging import get_logger, get_run_id
 from peanut_core.stop import StopRequest, StopRequested
@@ -110,6 +112,122 @@ class ToolRunner:
         except Exception:  # pragma: no cover - best-effort memory
             pass
 
+    def _record_result_lesson(
+        self, tool_call: ToolCall, result: MCPToolResult
+    ) -> None:
+        validation_errors = (
+            result.metadata.get("validation_errors")
+            if isinstance(result.metadata, dict)
+            else None
+        )
+        if isinstance(result.metadata, dict) and result.metadata.get(
+            "policy_denied"
+        ):
+            lesson_signature = str(
+                result.error_message or result.text[:200]
+            )
+            lesson_error_type = "policy"
+        elif isinstance(validation_errors, list) and validation_errors:
+            lesson_signature = str(validation_errors[0])
+            lesson_error_type = "validation"
+        else:
+            lesson_signature = result.error_message or result.text[:200]
+            lesson_error_type = "execution"
+        self._record_tool_lesson(
+            tool_call,
+            lesson_signature,
+            f"Tool {tool_call.name} failed: {result.text[:500]}",
+            error_type=lesson_error_type,
+        )
+
+    def _execute_readonly_batch(
+        self,
+        indexed_calls: list[tuple[int, Any]],
+        conversation: Conversation,
+        stop: StopRequest | None,
+    ) -> tuple[dict[int, MCPToolResult], bool]:
+        """Run independent read-only calls concurrently; preserve order.
+
+        Returns ``(results_by_index, stop_after)``. If a stop lands while
+        waiting, unstarted futures are cancelled and get explicit cancelled
+        tool results so the conversation stays valid.
+        """
+
+        budget = self._result_char_budget(conversation)
+
+        def run_one(raw_call):
+            tool_call = ToolCall(
+                name=raw_call.name,
+                arguments=raw_call.arguments,
+                id=raw_call.id,
+            )
+            return self._execute_tool(
+                tool_call, max_result_chars=budget
+            )
+
+        results: dict[int, MCPToolResult] = {}
+        stop_after = False
+        max_workers = min(4, len(indexed_calls))
+        pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=max_workers
+        )
+        try:
+            futures = {
+                pool.submit(run_one, raw_call): index
+                for index, raw_call in indexed_calls
+            }
+            pending = set(futures)
+            while pending:
+                done, pending = concurrent.futures.wait(
+                    pending,
+                    timeout=0.05,
+                    return_when=concurrent.futures.FIRST_COMPLETED,
+                )
+                for future in done:
+                    index = futures[future]
+                    try:
+                        results[index] = future.result()
+                    except Exception as exc:  # pragma: no cover - defensive
+                        results[index] = MCPToolResult.error(
+                            f"Tool call failed: {exc}"
+                        )
+                if stop is not None and stop.requested:
+                    stop_after = True
+                    for future in list(pending):
+                        index = futures[future]
+                        if future.cancel() or future.done():
+                            if future.done() and not future.cancelled():
+                                try:
+                                    results[index] = future.result()
+                                except Exception as exc:  # pragma: no cover
+                                    results[index] = MCPToolResult.error(
+                                        f"Tool call failed: {exc}"
+                                    )
+                            else:
+                                results[index] = MCPToolResult(
+                                    content=[
+                                        {
+                                            "type": "text",
+                                            "text": "Tool call cancelled by the user before execution.",
+                                        }
+                                    ]
+                                )
+                        else:
+                            # Already running; cannot be interrupted safely.
+                            results[index] = MCPToolResult(
+                                content=[
+                                    {
+                                        "type": "text",
+                                        "text": "Tool call cancelled by the user.",
+                                    }
+                                ]
+                            )
+                    pending.clear()
+                    break
+        finally:
+            pool.shutdown(wait=False if stop_after else True, cancel_futures=stop_after)
+        return results, stop_after
+
     def run_tool_calls(
         self,
         response: ProviderMessage,
@@ -121,11 +239,14 @@ class ToolRunner:
         """Execute every tool the model asked for, recording each
         result against the call that requested it.
 
-        If a stop is requested between tool calls, every remaining
-        call gets an explicit cancelled tool result before StopRequested
-        is raised — leaving an assistant tool_calls message without
-        matching tool results would make the conversation invalid for
-        the next turn.
+        Independent read-only calls in one turn (MCP readOnlyHint) run
+        concurrently, with results appended in the original call order.
+        Side-effecting/mutating tools and mixed batches stay sequential.
+        If a stop is requested between tool calls, every remaining call
+        gets an explicit cancelled tool result before StopRequested is
+        raised — leaving an assistant tool_calls message without matching
+        tool results would make the conversation invalid for the next turn.
+        Per-server transport timeouts remain enforced by MCP config.
 
         `skip_ids` maps tool_call ids to a reason: those calls get an
         explanatory tool result instead of executing (used for repeated
@@ -137,6 +258,64 @@ class ToolRunner:
         executed = 0
         skipped = 0
         failures = 0
+        skip_ids = skip_ids or {}
+
+        candidates = [
+            (index, raw)
+            for index, raw in enumerate(raw_calls)
+            if raw.id not in skip_ids
+        ]
+        all_read_only = bool(candidates) and all(
+            (tool_def := self.executor.registry.get(raw.name)) is not None
+            and tool_def.read_only
+            for _index, raw in candidates
+        )
+
+        if len(candidates) > 1 and all_read_only:
+            results_by_index, stop_after = self._execute_readonly_batch(
+                candidates, conversation, stop
+            )
+            for index, raw_call in enumerate(raw_calls):
+                skip_reason = skip_ids.get(raw_call.id)
+                if skip_reason is not None:
+                    _logger.info(
+                        "Skipping repeated duplicate tool call.",
+                        extra={
+                            "event": "agent_tool_call_duplicate_skipped",
+                            "tool_name": raw_call.name,
+                            "tool_call_id": raw_call.id,
+                        },
+                    )
+                    conversation.add_tool_result(
+                        skip_reason,
+                        tool_call_id=raw_call.id,
+                        name=raw_call.name,
+                    )
+                    skipped += 1
+                    continue
+                result = results_by_index[index]
+                executed += 1
+                if result.is_error:
+                    failures += 1
+                    tool_call = ToolCall(
+                        name=raw_call.name,
+                        arguments=raw_call.arguments,
+                        id=raw_call.id,
+                    )
+                    self._record_result_lesson(tool_call, result)
+                conversation.add_tool_result(
+                    serialize_mcp_tool_result(result),
+                    tool_call_id=raw_call.id,
+                    name=raw_call.name,
+                )
+            if stop_after:
+                raise StopRequested()
+            return ToolRunSummary(
+                requested=requested,
+                executed=executed,
+                skipped=skipped,
+                failures=failures,
+            )
 
         for index, raw_tool_call in enumerate(raw_calls):
             # The first call is already in flight when the model turn
@@ -187,30 +366,7 @@ class ToolRunner:
             executed += 1
             if result.is_error:
                 failures += 1
-                validation_errors = result.metadata.get(
-                    "validation_errors"
-                ) if isinstance(result.metadata, dict) else None
-                if isinstance(result.metadata, dict) and result.metadata.get(
-                    "policy_denied"
-                ):
-                    lesson_signature = str(
-                        result.error_message or result.text[:200]
-                    )
-                    lesson_error_type = "policy"
-                elif isinstance(validation_errors, list) and validation_errors:
-                    lesson_signature = str(validation_errors[0])
-                    lesson_error_type = "validation"
-                else:
-                    lesson_signature = (
-                        result.error_message or result.text[:200]
-                    )
-                    lesson_error_type = "execution"
-                self._record_tool_lesson(
-                    tool_call,
-                    lesson_signature,
-                    f"Tool {tool_call.name} failed: {result.text[:500]}",
-                    error_type=lesson_error_type,
-                )
+                self._record_result_lesson(tool_call, result)
 
             # The id ties this result back to the call above, so a
             # turn requesting several tools stays unambiguous.

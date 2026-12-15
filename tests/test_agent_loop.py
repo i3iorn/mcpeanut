@@ -894,3 +894,108 @@ def test_mutation_approval_callback_can_grant_mutating_tool():
     assert agent.run_result("go").content == "done"
     assert approvals == ["write_doc"]
     assert [name for name, _ in mcp.calls] == ["write_doc"]
+
+
+def test_readonly_tool_calls_in_one_turn_run_in_parallel_preserving_order():
+    import threading
+    from peanut_tools import ToolDefinition
+
+    barrier = threading.Barrier(2, timeout=2)
+
+    class BarrierMCP:
+        def __init__(self):
+            self.calls = []
+
+        def call_tool(self, name, arguments):
+            self.calls.append(name)
+            barrier.wait()
+            return text_result(f"{name} result")
+
+    def ro(name):
+        return ToolDefinition(
+            name=name,
+            description="Read-only test tool",
+            input_schema={
+                "type": "object",
+                "properties": {},
+                "additionalProperties": True,
+            },
+            read_only=True,
+        )
+
+    first = NeutralToolCall(id="c1", name="read_a", arguments={"x": 1})
+    second = NeutralToolCall(id="c2", name="read_b", arguments={"x": 2})
+    provider = FakeProvider(
+        [
+            FakeMessage(tool_calls=(first, second)),
+            FakeMessage(content="done"),
+        ]
+    )
+    registry = ToolRegistry([ro("read_a"), ro("read_b")])
+    mcp = BarrierMCP()
+    agent = Agent(
+        provider=provider,
+        executor=ToolExecutor(mcp=mcp, registry=registry),
+    )
+    result = agent.run_result("go")
+    assert result.stop_reason == "answer"
+    assert sorted(mcp.calls) == ["read_a", "read_b"]
+    # Results were appended in original call order, not completion order.
+    tool_messages = [
+        m for m in provider.calls[1].messages if m["role"] == "tool"
+    ]
+    assert "read_a result" in tool_messages[-2]["content"]
+    assert "read_b result" in tool_messages[-1]["content"]
+    assert tool_messages[-2]["tool_call_id"] == "c1"
+    assert tool_messages[-1]["tool_call_id"] == "c2"
+
+
+def test_mutating_tool_calls_stay_sequential_even_in_same_turn():
+    import threading
+    from peanut_tools import ToolDefinition
+
+    class RecordingMCP:
+        def __init__(self):
+            self.calls = []
+            self.active = 0
+            self.max_active = 0
+            self.lock = threading.Lock()
+
+        def call_tool(self, name, arguments):
+            with self.lock:
+                self.active += 1
+                self.max_active = max(self.max_active, self.active)
+            self.calls.append(name)
+            with self.lock:
+                self.active -= 1
+            return text_result(f"{name} ok")
+
+    def tool(name, read_only):
+        return ToolDefinition(
+            name=name,
+            description="Tool",
+            input_schema={
+                "type": "object",
+                "properties": {},
+                "additionalProperties": True,
+            },
+            read_only=read_only,
+        )
+
+    first = NeutralToolCall(id="c1", name="read_a", arguments={})
+    second = NeutralToolCall(id="c2", name="write_b", arguments={})
+    provider = FakeProvider(
+        [
+            FakeMessage(tool_calls=(first, second)),
+            FakeMessage(content="done"),
+        ]
+    )
+    registry = ToolRegistry([tool("read_a", True), tool("write_b", False)])
+    mcp = RecordingMCP()
+    agent = Agent(
+        provider=provider,
+        executor=ToolExecutor(mcp=mcp, registry=registry),
+    )
+    assert agent.run_result("go").content == "done"
+    assert mcp.calls == ["read_a", "write_b"]
+    assert mcp.max_active == 1

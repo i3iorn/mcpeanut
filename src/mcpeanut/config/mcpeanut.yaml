@@ -96,6 +96,9 @@ agent_loop:
   # Longest runner conversation (combined user/assistant/tool
   # turns) kept in memory before the oldest turns are dropped.
   max_messages: 100
+  # Character budget for rolling session notes distilled from trimmed
+  # history. Keeps key facts/tool results available after old turns drop.
+  max_session_notes_chars: 2000
   # Stop after this many consecutive empty model replies instead of
   # burning the whole iteration budget on retries.
   max_empty_retries: 2

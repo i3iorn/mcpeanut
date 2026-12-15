@@ -235,3 +235,56 @@ def test_trim_for_request_accounts_for_extra_system_and_tool_tokens():
     removed = conversation.trim_for_request(extra_tokens=420)
     assert removed > 0
     assert conversation.estimated_tokens + 420 <= 500 or len(conversation.messages) <= 1
+
+
+def test_trimming_distills_dropped_turn_into_session_notes():
+    conversation = Conversation(
+        limits=ConversationLimits(max_messages=3, max_session_notes_chars=500)
+    )
+    conversation.add_user("remember alpha fact")
+    conversation.add_assistant("noted alpha")
+    conversation.add_user("second question")
+    conversation.add_assistant("second answer")
+    conversation.add_user("third question")
+
+    assert all("alpha" not in str(m.get("content", "")) for m in conversation.messages)
+    assert "alpha" in conversation.session_notes
+    assert "session_notes:" in conversation.system_prompt
+    assert "remember alpha fact" in conversation.system_prompt
+
+
+def test_trimming_preserves_dropped_tool_result_in_notes():
+    conversation = Conversation(
+        limits=ConversationLimits(max_messages=4, max_session_notes_chars=500)
+    )
+    call = NeutralToolCall(id="c1", name="search", arguments={"q": "x"})
+    conversation.add_user("question")
+    conversation.add_assistant(tool_calls=(call,))
+    conversation.add_tool_result(
+        "TOOL-SECRET-42", tool_call_id="c1", name="search"
+    )
+    conversation.add_assistant("answer")
+    conversation.add_user("next question")
+
+    assert conversation.session_notes
+    assert "TOOL-SECRET-42" in conversation.session_notes
+    assert "Tool search" in conversation.session_notes
+    assert "session_notes:" in conversation.system_prompt
+
+
+def test_session_notes_are_bounded_and_cleared():
+    conversation = Conversation(
+        limits=ConversationLimits(
+            max_messages=2, max_session_notes_chars=80
+        )
+    )
+    for i in range(5):
+        conversation.add_user(f"user fact {i} " + "u" * 80)
+        conversation.add_assistant(f"assistant fact {i} " + "a" * 80)
+
+    assert len(conversation.session_notes) <= 80
+    assert conversation.session_notes
+
+    conversation.clear_history()
+    assert conversation.session_notes == ""
+    assert "session_notes:" not in conversation.system_prompt

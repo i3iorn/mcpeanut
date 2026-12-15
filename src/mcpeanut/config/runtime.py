@@ -113,6 +113,7 @@ _SCALAR_NAMES = (
     "MIN_COLUMNS",
     "DEFAULT_MAX_ITERATIONS",
     "DEFAULT_MAX_MESSAGES",
+    "DEFAULT_MAX_SESSION_NOTES_CHARS",
     "DEFAULT_MAX_EMPTY_RETRIES",
     "DEFAULT_NO_PROGRESS_LIMIT",
     "DEFAULT_BUDGET_WARNING_ITERS",
@@ -163,6 +164,9 @@ def _apply_scalars() -> None:
     )
     g["DEFAULT_MAX_MESSAGES"] = _require(
         _AGENT_LOOP, "max_messages", "agent_loop"
+    )
+    g["DEFAULT_MAX_SESSION_NOTES_CHARS"] = _require(
+        _AGENT_LOOP, "max_session_notes_chars", "agent_loop"
     )
     g["DEFAULT_MAX_EMPTY_RETRIES"] = _require(
         _AGENT_LOOP, "max_empty_retries", "agent_loop"

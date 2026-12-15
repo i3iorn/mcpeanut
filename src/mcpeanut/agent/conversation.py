@@ -14,7 +14,7 @@ from peanut_core.messages import (
     tool_result_message,
     user_message,
 )
-from mcpeanut.config import DEFAULT_MAX_MESSAGES, SYSTEM_PROMPT
+from mcpeanut.config import DEFAULT_MAX_MESSAGES, DEFAULT_MAX_SESSION_NOTES_CHARS, SYSTEM_PROMPT
 from .message_validation import validate_message
 from peanut_logging import get_logger
 
@@ -35,12 +35,17 @@ class ConversationLimits:
 
     max_messages: int = DEFAULT_MAX_MESSAGES
     max_tokens: int | None = None
+    max_session_notes_chars: int = DEFAULT_MAX_SESSION_NOTES_CHARS
 
     def __post_init__(self) -> None:
         if self.max_messages < 1:
             raise ValueError("max_messages must be greater than zero.")
         if self.max_tokens is not None and self.max_tokens < 1:
             raise ValueError("max_tokens must be greater than zero.")
+        if self.max_session_notes_chars < 0:
+            raise ValueError(
+                "max_session_notes_chars must not be negative."
+            )
 
 
 class Conversation:
@@ -76,6 +81,7 @@ class Conversation:
         self.limits = limits or ConversationLimits()
         self._messages: list[ConversationMessage] = []
         self._context: dict[str, str] = {}
+        self._note_lines: list[str] = []
 
         _logger.debug(
             "Conversation object created.",
@@ -93,13 +99,47 @@ class Conversation:
     def system_prompt(self) -> str:
         """The system prompt, including any context added so far."""
 
-        if not self._context:
-            return self._base_system_prompt
+        parts: list[str] = []
+        if self._base_system_prompt:
+            parts.append(self._base_system_prompt)
+        if self._context:
+            parts.extend(
+                f"{key}: {value}" for key, value in self._context.items()
+            )
+        notes = self.session_notes
+        if notes:
+            parts.append(f"session_notes:\n{notes}")
+        return "\n".join(parts)
 
-        return "\n".join(
-            [self._base_system_prompt]
-            + [f"{key}: {value}" for key, value in self._context.items()]
-        )
+    @property
+    def session_notes(self) -> str:
+        """Compact notes distilled from history dropped by trimming."""
+
+        return "\n".join(self._note_lines)
+
+    def _remember_dropped(self, dropped: list[dict[str, Any]]) -> None:
+        max_chars = self.limits.max_session_notes_chars
+        if not dropped or max_chars <= 0:
+            return
+        for message in dropped:
+            line = _summarize_dropped_message(message)
+            if line:
+                self._note_lines.append(line)
+
+        def total_chars() -> int:
+            return sum(len(line) + 1 for line in self._note_lines)
+
+        while self._note_lines and total_chars() > max_chars:
+            if len(self._note_lines) == 1:
+                line = self._note_lines[0]
+                if max_chars > 1:
+                    self._note_lines[0] = (
+                        line[: max_chars - 1].rstrip() + "…"
+                    )
+                else:
+                    self._note_lines = []
+                break
+            self._note_lines.pop(0)
 
     def add_context(self, context: Mapping[str, Any]) -> None:
         """Fold contextual metadata into the system prompt.
@@ -254,6 +294,7 @@ class Conversation:
         """
 
         self._messages = []
+        self._note_lines = []
 
         _logger.info(
             "Conversation history cleared.",
@@ -289,13 +330,18 @@ class Conversation:
             groups = _turn_groups(self._messages)
             if len(groups) > 1:
                 first = groups[0]
+                self._remember_dropped(self._messages[: len(first)])
                 self._messages = self._messages[len(first):]
                 removed_count += len(first)
                 continue
 
-            trimmed = _drop_oldest_exchange(self._messages)
-            if trimmed is None or len(trimmed) == len(self._messages):
+            drop_result = _drop_oldest_exchange(self._messages)
+            if drop_result is None:
                 break
+            trimmed, dropped = drop_result
+            if len(trimmed) == len(self._messages):
+                break
+            self._remember_dropped(dropped)
             removed_count += len(self._messages) - len(trimmed)
             self._messages = trimmed
 
@@ -307,6 +353,7 @@ class Conversation:
                     "removed_message_count": removed_count,
                     "message_count": len(self._messages),
                     "estimated_tokens": _estimate_tokens(self._messages),
+                    "session_notes_chars": len(self.session_notes),
                 },
             )
 
@@ -397,20 +444,65 @@ def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
     return total
 
 
+def _summarize_dropped_message(message: dict[str, Any]) -> str:
+    role = message.get("role")
+    content = " ".join(str(message.get("content") or "").split())
+
+    if role == USER_ROLE:
+        if not content:
+            return ""
+        return "User: " + _clip_compact(content, 180)
+
+    if role == "assistant":
+        parts: list[str] = []
+        if content:
+            parts.append("Assistant: " + _clip_compact(content, 180))
+        tool_calls = message.get("tool_calls") or ()
+        if tool_calls:
+            call_parts = []
+            for call in tool_calls:
+                name = getattr(call, "name", None) or (
+                    call.get("name") if isinstance(call, dict) else "tool"
+                )
+                arguments = getattr(call, "arguments", None)
+                if arguments is None and isinstance(call, dict):
+                    arguments = call.get("arguments")
+                call_parts.append(
+                    f"{name}({_clip_compact(json.dumps(arguments or {}, ensure_ascii=False), 90)})"
+                )
+            parts.append("Assistant tool call: " + ", ".join(call_parts))
+        return " | ".join(parts)
+
+    if role == "tool":
+        name = message.get("name") or "tool"
+        if not content:
+            return ""
+        return f"Tool {name}: " + _clip_compact(content, 160)
+
+    return ""
+
+
+def _clip_compact(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 1)].rstrip() + "…"
+
+
 def _drop_oldest_exchange(
     messages: list[dict[str, Any]],
-) -> list[dict[str, Any]] | None:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]] | None:
     """Drop one complete oldest exchange, preserving a leading user turn.
 
-    Returns None when nothing safe can be dropped (one message left, or
-    the only remaining content is the opening user message).
+    Returns ``(trimmed, dropped)``, or None when nothing safe can be
+    dropped (one message left, or only the opening user message remains).
     """
 
     if len(messages) <= 1:
         return None
 
     head = [messages[0]] if messages[0].get("role") == USER_ROLE else []
-    rest = messages[len(head):]
+    original_rest = messages[len(head):]
+    rest = original_rest
     if not rest:
         return None
 
@@ -437,4 +529,10 @@ def _drop_oldest_exchange(
             rest = rest[1:]
 
     trimmed = head + rest
-    return trimmed if trimmed != messages else None
+    if trimmed == messages:
+        return None
+    if head:
+        dropped = original_rest[: len(original_rest) - len(rest)]
+    else:
+        dropped = messages[: len(messages) - len(rest)]
+    return trimmed, dropped

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -11,12 +12,24 @@ if TYPE_CHECKING:
 
 _logger = get_logger("agent.loop")
 
-StopReason = Literal["answer", "iteration_limit", "empty"]
+StopReason = Literal["answer", "iteration_limit", "empty", "no_progress"]
 
 _FINAL_ANSWER_NUDGE = (
     "You have reached the tool-call iteration limit. Provide your best "
     "final answer using the information already gathered. Do not call "
     "any more tools."
+)
+
+_NO_PROGRESS_NUDGE = (
+    "The same tool calls were repeated without making progress. Provide "
+    "your best final answer using the information already gathered. Do "
+    "not call any more tools."
+)
+
+_DUPLICATE_CALL_WARNING = (
+    "This exact tool call was already attempted in this run; its earlier "
+    "result is above. Do not repeat it: use a different tool or "
+    "arguments, or answer with the information you already have."
 )
 
 
@@ -36,6 +49,19 @@ class AgentResult:
     run_id: str = ""
 
 
+def _tool_call_signature(call) -> str:
+    try:
+        arguments = json.dumps(
+            call.arguments or {},
+            sort_keys=True,
+            ensure_ascii=False,
+            default=str,
+        )
+    except (TypeError, ValueError):
+        arguments = repr(call.arguments)
+    return f"{call.name}:{arguments}"
+
+
 class AgentLoop:
     """Separated runner loop — Agent no longer owns iteration logic."""
 
@@ -47,10 +73,15 @@ class AgentLoop:
     ) -> AgentResult:
         agent = self.agent
         max_iterations = agent.config.max_iterations
+        seen_tool_signatures: set[str] = set()
+        consecutive_empty = 0
+        no_progress_streak = 0
 
         for iteration in range(max_iterations):
             if stop is not None:
                 stop.raise_if_requested()
+
+            self._set_budget_context(agent, iteration, max_iterations)
 
             response = agent._ask_model(spinner=spinner)
             if not (response.is_empty and not response.has_tool_calls):
@@ -58,24 +89,69 @@ class AgentLoop:
                     response.to_conversation_message()
                 )
             if response.has_tool_calls:
+                consecutive_empty = 0
+                signatures = [
+                    _tool_call_signature(call)
+                    for call in response.tool_calls
+                ]
+                skip_ids: dict[str, str] = {}
+                for call, signature in zip(response.tool_calls, signatures):
+                    if signature in seen_tool_signatures:
+                        skip_ids[call.id] = _DUPLICATE_CALL_WARNING
+
+                all_repeated = len(skip_ids) == len(response.tool_calls)
                 agent.tool_runner.run_tool_calls(
                     response,
                     agent.conversation,
                     stop=stop,
+                    skip_ids=skip_ids,
                 )
+                seen_tool_signatures.update(signatures)
+
+                if all_repeated:
+                    no_progress_streak += 1
+                    _logger.warning(
+                        "Tool calls repeated with no progress.",
+                        extra={
+                            "event": "agent_no_progress",
+                            "iteration": iteration + 1,
+                            "streak": no_progress_streak,
+                            "tool_names": [
+                                call.name for call in response.tool_calls
+                            ],
+                        },
+                    )
+                    if no_progress_streak >= agent.config.no_progress_limit:
+                        return self._finish_with_final_answer(
+                            agent,
+                            stop_reason="no_progress",
+                            iterations=iteration + 1,
+                            stop=stop,
+                            spinner=spinner,
+                            nudge=_NO_PROGRESS_NUDGE,
+                        )
+                else:
+                    no_progress_streak = 0
                 continue
+
             if not response.is_empty:
                 return AgentResult(
                     content=response.content.strip(),
                     stop_reason="answer",
                     iterations=iteration + 1,
                 )
-            if self._is_last_iteration(iteration, max_iterations):
+
+            consecutive_empty += 1
+            if (
+                consecutive_empty >= agent.config.max_empty_retries
+                or self._is_last_iteration(iteration, max_iterations)
+            ):
                 _logger.warning(
-                    "Model returned empty response on last iteration.",
+                    "Model returned empty responses; giving up.",
                     extra={
-                        "event": "agent_empty_last_iteration",
+                        "event": "agent_empty_cap",
                         "iteration": iteration + 1,
+                        "consecutive_empty": consecutive_empty,
                     },
                 )
                 return AgentResult(
@@ -83,6 +159,7 @@ class AgentLoop:
                     stop_reason="empty",
                     iterations=iteration + 1,
                 )
+
             _logger.debug(
                 "Model returned empty response; retrying.",
                 extra={
@@ -102,34 +179,61 @@ class AgentLoop:
             spinner=spinner,
         )
 
-    def _finish_after_iteration_limit(
+    def _set_budget_context(
+        self,
+        agent: "Agent",
+        iteration: int,
+        max_iterations: int,
+    ) -> None:
+        remaining = max_iterations - iteration
+        note = (
+            f"Step {iteration + 1} of {max_iterations} "
+            f"(remaining model calls: {remaining})."
+        )
+        if remaining <= agent.config.budget_warning_iters:
+            note += (
+                " Wrap up now: avoid new tool calls and answer with the "
+                "information you already have."
+            )
+        agent.conversation.add_context({"iteration_budget": note})
+
+    def _finish_with_final_answer(
         self,
         agent: "Agent",
         *,
-        max_iterations: int,
+        stop_reason: StopReason,
+        iterations: int,
         stop: StopRequest | None,
         spinner: object | None,
+        nudge: str,
     ) -> AgentResult:
         if stop is not None:
             stop.raise_if_requested()
 
-        agent.conversation.add_user(_FINAL_ANSWER_NUDGE)
+        agent.conversation.add_context(
+            {
+                "iteration_budget": (
+                    "Final answer turn: no more tool calls are allowed. "
+                    "Answer using the information already gathered."
+                )
+            }
+        )
+        agent.conversation.add_user(nudge)
         try:
             response = agent._ask_model(spinner=spinner, tools=())
         except Exception as exc:
-            # A failed wrap-up call must not discard the whole run;
-            # fall back to the explicit limit message.
             _logger.warning(
-                "Final-answer turn after iteration limit failed.",
+                "Final-answer turn failed.",
                 extra={
                     "event": "agent_final_answer_failed",
+                    "stop_reason": stop_reason,
                     "error": str(exc),
                 },
             )
             return AgentResult(
-                content=agent._iteration_limit_message(),
-                stop_reason="iteration_limit",
-                iterations=max_iterations,
+                content=self._fallback_final_message(agent, stop_reason),
+                stop_reason=stop_reason,
+                iterations=iterations,
             )
 
         if not response.is_empty:
@@ -138,22 +242,51 @@ class AgentLoop:
             )
             return AgentResult(
                 content=response.content.strip(),
-                stop_reason="iteration_limit",
-                iterations=max_iterations,
+                stop_reason=stop_reason,
+                iterations=iterations,
             )
 
         _logger.warning(
-            "Model returned no final answer after iteration limit.",
+            "Model returned no final answer.",
             extra={
                 "event": "agent_final_answer_empty",
-                "iterations": max_iterations,
+                "stop_reason": stop_reason,
+                "iterations": iterations,
             },
         )
         return AgentResult(
-            content=agent._iteration_limit_message(),
+            content=self._fallback_final_message(agent, stop_reason),
+            stop_reason=stop_reason,
+            iterations=iterations,
+        )
+
+    def _finish_after_iteration_limit(
+        self,
+        agent: "Agent",
+        *,
+        max_iterations: int,
+        stop: StopRequest | None,
+        spinner: object | None,
+    ) -> AgentResult:
+        return self._finish_with_final_answer(
+            agent,
             stop_reason="iteration_limit",
             iterations=max_iterations,
+            stop=stop,
+            spinner=spinner,
+            nudge=_FINAL_ANSWER_NUDGE,
         )
+
+    @staticmethod
+    def _fallback_final_message(
+        agent: "Agent", stop_reason: StopReason
+    ) -> str:
+        if stop_reason == "no_progress":
+            return (
+                "MCPeanut stopped after repeated identical tool calls "
+                "without making progress."
+            )
+        return agent._iteration_limit_message()
 
     @staticmethod
     def _is_last_iteration(iteration: int, max_iterations: int) -> bool:

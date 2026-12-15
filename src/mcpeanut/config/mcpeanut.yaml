@@ -96,6 +96,15 @@ agent_loop:
   # Longest runner conversation (combined user/assistant/tool
   # turns) kept in memory before the oldest turns are dropped.
   max_messages: 100
+  # Stop after this many consecutive empty model replies instead of
+  # burning the whole iteration budget on retries.
+  max_empty_retries: 2
+  # Force a tool-free final answer after this many consecutive turns
+  # that only repeat already-attempted tool calls (no new calls).
+  no_progress_limit: 2
+  # Inject a wrap-up warning into context when this many model calls
+  # remain in the iteration budget.
+  budget_warning_iters: 2
 
 # ------------------------------------------------------------
 # pipeline — orchestration harness control flow. Everything

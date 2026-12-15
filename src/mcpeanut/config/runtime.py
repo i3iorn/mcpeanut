@@ -113,6 +113,9 @@ _SCALAR_NAMES = (
     "MIN_COLUMNS",
     "DEFAULT_MAX_ITERATIONS",
     "DEFAULT_MAX_MESSAGES",
+    "DEFAULT_MAX_EMPTY_RETRIES",
+    "DEFAULT_NO_PROGRESS_LIMIT",
+    "DEFAULT_BUDGET_WARNING_ITERS",
     "VERBOSITY",
     "SHOW_SPINNER",
     "SYSTEM_PROMPT",
@@ -153,6 +156,15 @@ def _apply_scalars() -> None:
     )
     g["DEFAULT_MAX_MESSAGES"] = _require(
         _AGENT_LOOP, "max_messages", "agent_loop"
+    )
+    g["DEFAULT_MAX_EMPTY_RETRIES"] = _require(
+        _AGENT_LOOP, "max_empty_retries", "agent_loop"
+    )
+    g["DEFAULT_NO_PROGRESS_LIMIT"] = _require(
+        _AGENT_LOOP, "no_progress_limit", "agent_loop"
+    )
+    g["DEFAULT_BUDGET_WARNING_ITERS"] = _require(
+        _AGENT_LOOP, "budget_warning_iters", "agent_loop"
     )
     g["VERBOSITY"] = _require(_DISPLAY, "verbosity", "display")
     g["SHOW_SPINNER"] = _require(_DISPLAY, "spinner", "display")

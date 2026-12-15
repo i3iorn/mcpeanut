@@ -37,6 +37,7 @@ class ToolRunner:
         conversation: Conversation,
         *,
         stop: StopRequest | None = None,
+        skip_ids: dict[str, str] | None = None,
     ) -> None:
         """Execute every tool the model asked for, recording each
         result against the call that requested it.
@@ -46,6 +47,10 @@ class ToolRunner:
         is raised — leaving an assistant tool_calls message without
         matching tool results would make the conversation invalid for
         the next turn.
+
+        `skip_ids` maps tool_call ids to a reason: those calls get an
+        explanatory tool result instead of executing (used for repeated
+        duplicate calls that cannot make progress).
         """
 
         raw_calls = tuple(response.tool_calls)
@@ -57,6 +62,23 @@ class ToolRunner:
             if index > 0 and stop is not None and stop.requested:
                 self._cancel_remaining(raw_calls[index:], conversation)
                 raise StopRequested()
+
+            skip_reason = (skip_ids or {}).get(raw_tool_call.id)
+            if skip_reason is not None:
+                _logger.info(
+                    "Skipping repeated duplicate tool call.",
+                    extra={
+                        "event": "agent_tool_call_duplicate_skipped",
+                        "tool_name": raw_tool_call.name,
+                        "tool_call_id": raw_tool_call.id,
+                    },
+                )
+                conversation.add_tool_result(
+                    skip_reason,
+                    tool_call_id=raw_tool_call.id,
+                    name=raw_tool_call.name,
+                )
+                continue
 
             tool_call = ToolCall(
                 name=raw_tool_call.name,

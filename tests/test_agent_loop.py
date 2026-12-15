@@ -13,7 +13,14 @@ from mcpeanut.agent.config import AgentConfig
 from fakes import FakeMCP, FakeMessage, FakeProvider, StopOnReplyProvider, text_result, tool_def
 
 
-def build_agent(replies, *, tools=("search",), max_iterations=5, results=None):
+def build_agent(
+    replies,
+    *,
+    tools=("search",),
+    max_iterations=5,
+    results=None,
+    **agent_config_kwargs,
+):
 
     provider = FakeProvider(replies)
     registry = ToolRegistry([tool_def(name) for name in tools])
@@ -29,7 +36,9 @@ def build_agent(replies, *, tools=("search",), max_iterations=5, results=None):
     agent = Agent(
         provider=provider,
         executor=executor,
-        config=AgentConfig(max_iterations=max_iterations),
+        config=AgentConfig(
+            max_iterations=max_iterations, **agent_config_kwargs
+        ),
     )
 
     return agent, provider, mcp
@@ -362,7 +371,8 @@ def test_repeated_empty_replies_do_not_stack_nudges():
             FakeMessage(content=""),
             FakeMessage(content="done"),
         ],
-        max_iterations=3,
+        max_iterations=4,
+        max_empty_retries=3,
     )
 
     assert agent.run("go") == "done"
@@ -432,3 +442,71 @@ def test_agent_ask_model_trims_history_for_system_and_tool_schema_tokens():
     assert len(provider.calls[0].messages) < before
     # Provider received the trimmed list, not the pre-trim snapshot.
     assert len(provider.calls[0].messages) == len(agent.conversation.messages)
+
+
+def test_consecutive_empty_replies_are_capped_before_max_iterations():
+    agent, provider, _ = build_agent(
+        [FakeMessage(content=""), FakeMessage(content="")],
+        max_iterations=6,
+        max_empty_retries=2,
+    )
+    result = agent.run_result("go")
+    assert result.stop_reason == "empty"
+    assert result.iterations == 2
+    assert len(provider.calls) == 2
+
+
+def test_duplicate_tool_call_is_skipped_with_warning_and_progress_resets():
+    call = NeutralToolCall(id="c1", name="search", arguments={"q": "x"})
+    agent, provider, mcp = build_agent(
+        [
+            FakeMessage(tool_calls=(call,)),
+            FakeMessage(tool_calls=(call,)),
+            FakeMessage(content="done"),
+        ],
+        max_iterations=5,
+    )
+    result = agent.run_result("find x")
+    assert result.stop_reason == "answer"
+    assert mcp.calls == [("search", {"q": "x"})]
+    # The second call got a warning tool result instead of executing.
+    tool_messages = [
+        m for m in provider.calls[2].messages if m["role"] == TOOL_ROLE
+    ]
+    assert "already attempted" in tool_messages[-1]["content"]
+
+
+def test_repeated_no_progress_forces_tool_free_final_answer():
+    call = NeutralToolCall(id="c1", name="search", arguments={"q": "x"})
+    agent, provider, mcp = build_agent(
+        [
+            FakeMessage(tool_calls=(call,)),
+            FakeMessage(tool_calls=(call,)),
+            FakeMessage(tool_calls=(call,)),
+            FakeMessage(content="summary from existing data"),
+        ],
+        max_iterations=6,
+        no_progress_limit=2,
+    )
+    result = agent.run_result("loop")
+    assert result.stop_reason == "no_progress"
+    assert result.content == "summary from existing data"
+    assert mcp.calls == [("search", {"q": "x"})]
+    assert provider.calls[-1].tools == ()
+    assert "no_progress" in provider.calls[-1].messages[-1]["content"].lower() or "repeated" in provider.calls[-1].messages[-1]["content"].lower()
+
+
+def test_iteration_budget_context_and_wrapup_warning_are_injected():
+    call = NeutralToolCall(id="c1", name="search", arguments={"q": "x"})
+    agent, provider, _ = build_agent(
+        [FakeMessage(tool_calls=(call,)), FakeMessage(content="done")],
+        max_iterations=3,
+        budget_warning_iters=2,
+    )
+    agent.run_result("work")
+    first_system = provider.calls[0].system
+    second_system = provider.calls[1].system
+    assert "Step 1 of 3" in first_system
+    assert "Wrap up now" not in first_system
+    assert "Step 2 of 3" in second_system
+    assert "Wrap up now" in second_system

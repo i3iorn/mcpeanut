@@ -602,3 +602,171 @@ def test_plain_loop_validation_failure_gives_correction_and_skips_mcp():
     ][-1]["content"]
     assert "must be of type 'integer'" in correction
     assert "expected schema" in correction
+
+
+def test_agent_result_reports_tool_call_and_token_metrics():
+    from peanut_tools import ToolDefinition
+
+    tool = ToolDefinition(
+        name="search",
+        description="Search records",
+        input_schema={
+            "type": "object",
+            "properties": {"q": {"type": "string"}},
+            "required": ["q"],
+        },
+    )
+    call = NeutralToolCall(id="c1", name="search", arguments={"q": "x"})
+    provider = FakeProvider(
+        [FakeMessage(tool_calls=(call,)), FakeMessage(content="done")]
+    )
+    registry = ToolRegistry([tool])
+    mcp = FakeMCP(results={"search": text_result("ok")})
+    agent = Agent(provider=provider, executor=ToolExecutor(mcp=mcp, registry=registry))
+
+    result = agent.run_result("go")
+    assert result.tool_calls == 1
+    assert result.tool_failures == 0
+    assert result.skipped_duplicates == 0
+    assert result.estimated_tokens > 0
+
+
+def test_skipped_duplicate_count_and_validation_failure_count():
+    from peanut_tools import ToolDefinition
+
+    tool = ToolDefinition(
+        name="search",
+        description="Search records",
+        input_schema={
+            "type": "object",
+            "properties": {"q": {"type": "string"}, "limit": {"type": "integer"}},
+            "required": ["q", "limit"],
+        },
+    )
+    bad = NeutralToolCall(
+        id="bad", name="search", arguments={"q": "x", "limit": "nope"}
+    )
+    good = NeutralToolCall(
+        id="good", name="search", arguments={"q": "x", "limit": 1}
+    )
+    provider = FakeProvider(
+        [
+            FakeMessage(tool_calls=(bad,)),
+            FakeMessage(tool_calls=(good,)),
+            FakeMessage(tool_calls=(good,)),
+            FakeMessage(content="done"),
+        ]
+    )
+    registry = ToolRegistry([tool])
+    mcp = FakeMCP(results={"search": text_result("ok")})
+    agent = Agent(provider=provider, executor=ToolExecutor(mcp=mcp, registry=registry))
+
+    result = agent.run_result("go")
+    assert result.stop_reason == "answer"
+    assert result.tool_calls == 3
+    assert result.tool_failures == 1
+    assert result.skipped_duplicates == 1
+
+
+def test_plain_loop_injects_scoped_lessons_from_matching_schema(tmp_path):
+    from mcpeanut.improvement.lessons import LessonStore
+    from mcpeanut.orchestration.example_writer import tool_schema_fingerprints
+
+    tool = _loop_tool("search")
+    tool_schema_hash = tool_schema_fingerprints((tool,))[1]["search"]
+    lessons_path = tmp_path / "lessons.jsonl"
+    store = LessonStore(lessons_path)
+    store.record(
+        "loop matching lesson",
+        "step x: matching detail",
+        role="agent_loop",
+        tool_name="search",
+        tool_schema_hash=tool_schema_hash,
+    )
+    store.record(
+        "loop stale lesson",
+        "step y: stale detail",
+        role="agent_loop",
+        tool_name="search",
+        tool_schema_hash="old-schema",
+    )
+    provider = FakeProvider([FakeMessage(content="done")])
+    registry = ToolRegistry([tool])
+    agent = Agent(
+        provider=provider,
+        executor=ToolExecutor(mcp=FakeMCP(), registry=registry),
+        config=AgentConfig(lessons_file=str(lessons_path)),
+    )
+    agent.run_result("go")
+    system = provider.calls[0].system
+    assert "loop matching lesson" in system
+    assert "loop stale lesson" not in system
+
+
+def test_plain_loop_records_scoped_validation_lesson(tmp_path):
+    from mcpeanut.improvement.lessons import load_lessons
+    from mcpeanut.orchestration.example_writer import tool_schema_fingerprints
+    from peanut_tools import ToolDefinition
+
+    tool = ToolDefinition(
+        name="search",
+        description="Search",
+        input_schema={
+            "type": "object",
+            "properties": {"limit": {"type": "integer"}},
+            "required": ["limit"],
+        },
+    )
+    lessons_path = tmp_path / "lessons.jsonl"
+    bad = NeutralToolCall(
+        id="bad", name="search", arguments={"limit": "not-int"}
+    )
+    provider = FakeProvider(
+        [FakeMessage(tool_calls=(bad,)), FakeMessage(content="done")]
+    )
+    registry = ToolRegistry([tool])
+    agent = Agent(
+        provider=provider,
+        executor=ToolExecutor(mcp=FakeMCP(), registry=registry),
+        config=AgentConfig(lessons_file=str(lessons_path)),
+    )
+    agent.run_result("go")
+
+    lessons = load_lessons(lessons_path)
+    assert len(lessons) == 1
+    lesson = lessons[0]
+    assert lesson["role"] == "agent_loop"
+    assert lesson["source"] == "agent_loop"
+    assert lesson["tool_name"] == "search"
+    assert lesson["tool_schema_hash"] == tool_schema_fingerprints((tool,))[1]["search"]
+    assert lesson["error_type"] == "validation"
+    assert lesson["provider"] == "fake"
+    assert lesson["model"] == "fake-model"
+    assert lesson["run_id"]
+
+
+def test_loop_emits_structured_iteration_telemetry(monkeypatch):
+    from mcpeanut.agent import loop as loop_module
+
+    events = []
+    original_info = loop_module._logger.info
+
+    def capture(message, extra=None, **kwargs):
+        if extra and extra.get("event") == "agent_iteration":
+            events.append(extra)
+        return original_info(message, extra=extra, **kwargs)
+
+    monkeypatch.setattr(loop_module._logger, "info", capture)
+
+    call = NeutralToolCall(id="c1", name="search", arguments={"q": "x"})
+    agent, _, _ = build_agent(
+        [FakeMessage(tool_calls=(call,)), FakeMessage(content="done")]
+    )
+    result = agent.run_result("go")
+
+    assert result.stop_reason == "answer"
+    assert events
+    assert events[0]["response_kind"] == "tool_calls"
+    assert events[0]["tool_names"] == ["search"]
+    assert events[0]["tool_calls_executed"] == 1
+    assert events[-1]["response_kind"] == "answer"

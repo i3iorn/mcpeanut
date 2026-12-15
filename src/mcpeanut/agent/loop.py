@@ -47,6 +47,10 @@ class AgentResult:
     stop_reason: StopReason
     iterations: int
     run_id: str = ""
+    tool_calls: int = 0
+    tool_failures: int = 0
+    skipped_duplicates: int = 0
+    estimated_tokens: int = 0
 
 
 def _tool_call_signature(call) -> str:
@@ -76,6 +80,24 @@ class AgentLoop:
         seen_tool_signatures: set[str] = set()
         consecutive_empty = 0
         no_progress_streak = 0
+        total_tool_calls = 0
+        total_tool_failures = 0
+        total_skipped = 0
+
+        def make_result(
+            content: str,
+            stop_reason: StopReason,
+            iterations: int,
+        ) -> AgentResult:
+            return AgentResult(
+                content=content,
+                stop_reason=stop_reason,
+                iterations=iterations,
+                tool_calls=total_tool_calls,
+                tool_failures=total_tool_failures,
+                skipped_duplicates=total_skipped,
+                estimated_tokens=agent.conversation.estimated_tokens,
+            )
 
         for iteration in range(max_iterations):
             self._raise_if_stopped(agent, stop)
@@ -100,7 +122,7 @@ class AgentLoop:
 
                 all_repeated = len(skip_ids) == len(response.tool_calls)
                 try:
-                    agent.tool_runner.run_tool_calls(
+                    summary = agent.tool_runner.run_tool_calls(
                         response,
                         agent.conversation,
                         stop=stop,
@@ -111,6 +133,18 @@ class AgentLoop:
                         partial_answer=self._partial_answer_text(agent)
                     )
                 seen_tool_signatures.update(signatures)
+                total_tool_calls += summary.requested
+                total_tool_failures += summary.failures
+                total_skipped += summary.skipped
+                self._log_iteration(
+                    agent,
+                    iteration,
+                    max_iterations,
+                    response_kind="tool_calls",
+                    tool_names=[c.name for c in response.tool_calls],
+                    tool_signatures=signatures,
+                    summary=summary,
+                )
 
                 if all_repeated:
                     no_progress_streak += 1
@@ -133,16 +167,25 @@ class AgentLoop:
                             stop=stop,
                             spinner=spinner,
                             nudge=_NO_PROGRESS_NUDGE,
+                            tool_calls=total_tool_calls,
+                            tool_failures=total_tool_failures,
+                            skipped_duplicates=total_skipped,
                         )
                 else:
                     no_progress_streak = 0
                 continue
 
             if not response.is_empty:
-                return AgentResult(
-                    content=response.content.strip(),
-                    stop_reason="answer",
-                    iterations=iteration + 1,
+                self._log_iteration(
+                    agent,
+                    iteration,
+                    max_iterations,
+                    response_kind="answer",
+                )
+                return make_result(
+                    response.content.strip(),
+                    "answer",
+                    iteration + 1,
                 )
 
             consecutive_empty += 1
@@ -158,10 +201,16 @@ class AgentLoop:
                         "consecutive_empty": consecutive_empty,
                     },
                 )
-                return AgentResult(
-                    content=self._empty_response_message(),
-                    stop_reason="empty",
-                    iterations=iteration + 1,
+                self._log_iteration(
+                    agent,
+                    iteration,
+                    max_iterations,
+                    response_kind="empty",
+                )
+                return make_result(
+                    self._empty_response_message(),
+                    "empty",
+                    iteration + 1,
                 )
 
             _logger.debug(
@@ -172,6 +221,7 @@ class AgentLoop:
                 },
             )
             self._request_response(agent)
+            continue
 
         # The loop ended because every iteration produced tool calls.
         # Give the model one final, tool-free turn to synthesize what it
@@ -181,7 +231,42 @@ class AgentLoop:
             max_iterations=max_iterations,
             stop=stop,
             spinner=spinner,
+            tool_calls=total_tool_calls,
+            tool_failures=total_tool_failures,
+            skipped_duplicates=total_skipped,
         )
+
+    def _log_iteration(
+        self,
+        agent: "Agent",
+        iteration: int,
+        max_iterations: int,
+        *,
+        response_kind: str,
+        tool_names=(),
+        tool_signatures=(),
+        summary=None,
+    ) -> None:
+        extra = {
+            "event": "agent_iteration",
+            "iteration": iteration + 1,
+            "max_iterations": max_iterations,
+            "response_kind": response_kind,
+            "message_count": len(agent.conversation.messages),
+            "estimated_tokens": agent.conversation.estimated_tokens,
+            "tool_names": list(tool_names),
+            "tool_signatures": list(tool_signatures),
+        }
+        if summary is not None:
+            extra.update(
+                {
+                    "tool_calls_requested": summary.requested,
+                    "tool_calls_executed": summary.executed,
+                    "tool_calls_skipped": summary.skipped,
+                    "tool_failures": summary.failures,
+                }
+            )
+        _logger.info("Agent loop iteration.", extra=extra)
 
     def _set_budget_context(
         self,
@@ -210,6 +295,9 @@ class AgentLoop:
         stop: StopRequest | None,
         spinner: object | None,
         nudge: str,
+        tool_calls: int = 0,
+        tool_failures: int = 0,
+        skipped_duplicates: int = 0,
     ) -> AgentResult:
         if stop is not None:
             self._raise_if_stopped(agent, stop)
@@ -238,6 +326,10 @@ class AgentLoop:
                 content=self._fallback_final_message(agent, stop_reason),
                 stop_reason=stop_reason,
                 iterations=iterations,
+                tool_calls=tool_calls,
+                tool_failures=tool_failures,
+                skipped_duplicates=skipped_duplicates,
+                estimated_tokens=agent.conversation.estimated_tokens,
             )
 
         if not response.is_empty:
@@ -248,6 +340,10 @@ class AgentLoop:
                 content=response.content.strip(),
                 stop_reason=stop_reason,
                 iterations=iterations,
+                tool_calls=tool_calls,
+                tool_failures=tool_failures,
+                skipped_duplicates=skipped_duplicates,
+                estimated_tokens=agent.conversation.estimated_tokens,
             )
 
         _logger.warning(
@@ -262,6 +358,10 @@ class AgentLoop:
             content=self._fallback_final_message(agent, stop_reason),
             stop_reason=stop_reason,
             iterations=iterations,
+            tool_calls=tool_calls,
+            tool_failures=tool_failures,
+            skipped_duplicates=skipped_duplicates,
+            estimated_tokens=agent.conversation.estimated_tokens,
         )
 
     def _finish_after_iteration_limit(
@@ -271,6 +371,9 @@ class AgentLoop:
         max_iterations: int,
         stop: StopRequest | None,
         spinner: object | None,
+        tool_calls: int = 0,
+        tool_failures: int = 0,
+        skipped_duplicates: int = 0,
     ) -> AgentResult:
         return self._finish_with_final_answer(
             agent,
@@ -279,6 +382,9 @@ class AgentLoop:
             stop=stop,
             spinner=spinner,
             nudge=_FINAL_ANSWER_NUDGE,
+            tool_calls=tool_calls,
+            tool_failures=tool_failures,
+            skipped_duplicates=skipped_duplicates,
         )
 
     @staticmethod

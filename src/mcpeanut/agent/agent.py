@@ -19,6 +19,11 @@ from .conversation import (
 from .loop import AgentLoop, AgentResult
 from .tool_runner import ToolRunner
 from mcpeanut.config import DEFAULT_MAX_MESSAGES
+from mcpeanut.improvement.lessons import (
+    LessonStore,
+    format_lessons_for_prompt,
+    retrieve_lessons,
+)
 
 _logger = get_logger("agent")
 
@@ -45,7 +50,16 @@ class Agent:
 
         self.conversation = Conversation(limits=_conversation_limits(provider))
 
-        self.tool_runner = ToolRunner(self.executor)
+        self.lessons = (
+            LessonStore(self.config.lessons_file)
+            if self.config.lessons_file
+            else None
+        )
+        self.tool_runner = ToolRunner(
+            self.executor,
+            lessons=self.lessons,
+            provider_info=self._provider_snapshot,
+        )
 
         _logger.debug(
             "Agent initialized.",
@@ -102,6 +116,48 @@ class Agent:
     def get_model_name(self) -> str:
         """Return the configured model name."""
         return self.provider.model
+
+    def _provider_snapshot(self) -> tuple[str, str]:
+        name = getattr(self.provider, "provider_name", None)
+        provider_name = name if isinstance(name, str) and name else type(
+            self.provider
+        ).__name__
+        try:
+            model_name = str(self.provider.model or "")
+        except Exception:
+            model_name = ""
+        return provider_name, model_name
+
+    def _inject_scoped_lessons(self) -> None:
+        if not self.config.lessons_file:
+            return
+        try:
+            from mcpeanut.orchestration.example_writer import (
+                tool_schema_fingerprints,
+            )
+
+            fingerprint, schema_hashes = tool_schema_fingerprints(
+                tuple(self.get_registered_tools())
+            )
+            lessons = retrieve_lessons(
+                self.config.lessons_file,
+                role="agent_loop",
+                tool_schemas=schema_hashes,
+                tools_fingerprint=fingerprint,
+                limit=self.config.lesson_max_injected,
+                max_age_days=self.config.lesson_max_age_days,
+            )
+            lesson_text = format_lessons_for_prompt(
+                lessons,
+                max_chars=self.config.lesson_context_chars,
+            )
+            self.conversation.add_context(
+                {"lessons": lesson_text or None}
+            )
+        except Exception:  # pragma: no cover - best-effort memory
+            _logger.warning(
+                "Failed to load scoped loop lessons.", exc_info=True
+            )
 
     def get_registered_tools(self) -> tuple:
         """Return the registered tool definitions."""
@@ -164,6 +220,7 @@ class Agent:
         )
 
         self.executor.reset_failure_memory()
+        self._inject_scoped_lessons()
         self.conversation.add_context(runtime_context())
         self.conversation.add_user(prompt)
 
@@ -195,6 +252,10 @@ class Agent:
                         "success": not is_limit,
                         "stop_reason": result.stop_reason,
                         "iterations": result.iterations,
+                        "tool_calls": result.tool_calls,
+                        "tool_failures": result.tool_failures,
+                        "skipped_duplicates": result.skipped_duplicates,
+                        "estimated_tokens": result.estimated_tokens,
                         "result_preview": result.content[:200],
                     },
                 )

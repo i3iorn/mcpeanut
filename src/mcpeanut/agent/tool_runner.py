@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from peanut_logging import get_logger
+import hashlib
+import json
+from dataclasses import dataclass
+
+from peanut_logging import get_logger, get_run_id
 from peanut_core.stop import StopRequest, StopRequested
 from peanut_mcp import MCPToolResult
 from peanut_tools import ToolCall, ToolExecutor, serialize_mcp_tool_result
@@ -9,6 +13,14 @@ from .conversation import Conversation
 from peanut_providers import ProviderMessage
 
 _logger = get_logger("runner-runner")
+
+
+@dataclass(frozen=True, slots=True)
+class ToolRunSummary:
+    requested: int = 0
+    executed: int = 0
+    skipped: int = 0
+    failures: int = 0
 
 # ============================================================
 # Running the tool calls a model asked for
@@ -28,8 +40,70 @@ _logger = get_logger("runner-runner")
 class ToolRunner:
     """Executes a model's requested tool calls into a Conversation."""
 
-    def __init__(self, executor: ToolExecutor) -> None:
+    def __init__(
+        self,
+        executor: ToolExecutor,
+        *,
+        lessons=None,
+        provider_info=None,
+    ) -> None:
         self.executor = executor
+        self.lessons = lessons
+        self.provider_info = provider_info
+
+    def _record_tool_lesson(
+        self,
+        tool_call: ToolCall,
+        signature: str,
+        detail: str,
+        *,
+        error_type: str,
+    ) -> None:
+        if self.lessons is None:
+            return
+        try:
+            tool_def = self.executor.registry.get(tool_call.name)
+            schema_hash = ""
+            if tool_def is not None:
+                schema_hash = hashlib.sha256(
+                    json.dumps(
+                        tool_def.input_schema or {},
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        default=str,
+                    ).encode("utf-8")
+                ).hexdigest()
+            tools_fingerprint = hashlib.sha256(
+                json.dumps(
+                    [
+                        item.to_dict()
+                        for item in self.executor.registry.definitions
+                    ],
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    default=str,
+                ).encode("utf-8")
+            ).hexdigest()
+            provider_name, model_name = "", ""
+            if callable(self.provider_info):
+                provider_name, model_name = self.provider_info()
+            self.lessons.record(
+                signature,
+                detail,
+                source="agent_loop",
+                role="agent_loop",
+                tool_name=tool_call.name,
+                tool_schema_hash=schema_hash,
+                tools_fingerprint=tools_fingerprint,
+                run_id=get_run_id(),
+                provider=provider_name,
+                model=model_name,
+                error_type=error_type,
+            )
+        except Exception:  # pragma: no cover - best-effort memory
+            pass
 
     def run_tool_calls(
         self,
@@ -38,7 +112,7 @@ class ToolRunner:
         *,
         stop: StopRequest | None = None,
         skip_ids: dict[str, str] | None = None,
-    ) -> None:
+    ) -> ToolRunSummary:
         """Execute every tool the model asked for, recording each
         result against the call that requested it.
 
@@ -54,6 +128,10 @@ class ToolRunner:
         """
 
         raw_calls = tuple(response.tool_calls)
+        requested = len(raw_calls)
+        executed = 0
+        skipped = 0
+        failures = 0
 
         for index, raw_tool_call in enumerate(raw_calls):
             # The first call is already in flight when the model turn
@@ -78,6 +156,7 @@ class ToolRunner:
                     tool_call_id=raw_tool_call.id,
                     name=raw_tool_call.name,
                 )
+                skipped += 1
                 continue
 
             tool_call = ToolCall(
@@ -100,6 +179,26 @@ class ToolRunner:
                 tool_call,
                 max_result_chars=self._result_char_budget(conversation),
             )
+            executed += 1
+            if result.is_error:
+                failures += 1
+                validation_errors = result.metadata.get(
+                    "validation_errors"
+                ) if isinstance(result.metadata, dict) else None
+                if isinstance(validation_errors, list) and validation_errors:
+                    lesson_signature = str(validation_errors[0])
+                    lesson_error_type = "validation"
+                else:
+                    lesson_signature = (
+                        result.error_message or result.text[:200]
+                    )
+                    lesson_error_type = "execution"
+                self._record_tool_lesson(
+                    tool_call,
+                    lesson_signature,
+                    f"Tool {tool_call.name} failed: {result.text[:500]}",
+                    error_type=lesson_error_type,
+                )
 
             # The id ties this result back to the call above, so a
             # turn requesting several tools stays unambiguous.
@@ -108,6 +207,13 @@ class ToolRunner:
                 tool_call_id=tool_call.id,
                 name=tool_call.name,
             )
+
+        return ToolRunSummary(
+            requested=requested,
+            executed=executed,
+            skipped=skipped,
+            failures=failures,
+        )
 
     def _cancel_remaining(self, raw_calls, conversation: Conversation) -> None:
         for raw_call in raw_calls:
@@ -272,4 +378,9 @@ class ToolRunner:
                 "coercions": coercions,
             },
         )
-        return tool_call, MCPToolResult.error(message)
+        return tool_call, MCPToolResult(
+            content=[{"type": "text", "text": message}],
+            metadata={"validation_errors": list(errors)},
+            is_error=True,
+            error_message=message,
+        )

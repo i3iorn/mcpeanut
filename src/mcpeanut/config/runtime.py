@@ -116,6 +116,10 @@ _SCALAR_NAMES = (
     "DEFAULT_MAX_EMPTY_RETRIES",
     "DEFAULT_NO_PROGRESS_LIMIT",
     "DEFAULT_BUDGET_WARNING_ITERS",
+    "LESSONS_FILE",
+    "LESSON_MAX_INJECTED",
+    "LESSON_CONTEXT_CHARS",
+    "LESSON_MAX_AGE_DAYS",
     "VERBOSITY",
     "SHOW_SPINNER",
     "SYSTEM_PROMPT",
@@ -165,6 +169,18 @@ def _apply_scalars() -> None:
     )
     g["DEFAULT_BUDGET_WARNING_ITERS"] = _require(
         _AGENT_LOOP, "budget_warning_iters", "agent_loop"
+    )
+    g["LESSONS_FILE"] = _require(
+        _PIPELINE_SECTION, "lessons_file", "pipeline"
+    )
+    g["LESSON_MAX_INJECTED"] = _require(
+        _PIPELINE_SECTION, "lesson_max_injected", "pipeline"
+    )
+    g["LESSON_CONTEXT_CHARS"] = _require(
+        _PIPELINE_SECTION, "lesson_context_chars", "pipeline"
+    )
+    g["LESSON_MAX_AGE_DAYS"] = _require(
+        _PIPELINE_SECTION, "lesson_max_age_days", "pipeline"
     )
     g["VERBOSITY"] = _require(_DISPLAY, "verbosity", "display")
     g["SHOW_SPINNER"] = _require(_DISPLAY, "spinner", "display")

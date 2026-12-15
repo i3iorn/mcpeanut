@@ -132,6 +132,10 @@ class CommandHandler:
         context_length: int,
         max_output_tokens: int,
         turn_history: list[tuple[str, str]] | None = None,
+        last_run_id: str = "",
+        last_role: str = "",
+        last_outcome: str = "",
+        provider_name: str = "",
     ) -> CommandResult:
 
         _logger.debug(
@@ -272,6 +276,10 @@ class CommandHandler:
             args=args,
             parameters=parameters,
             turn_history=turn_history,
+            run_id=last_run_id,
+            role=last_role,
+            outcome=last_outcome,
+            provider_name=provider_name,
         )
 
         _logger.info(

@@ -57,7 +57,7 @@ def test_repair_first_attempt_matches_no_retry(tmp_path):
     step = PlanStep(step_id="step_1", description="d", files=["a.py"])
     task = _make_task(str(workspace))
 
-    patch, result = engine._apply_step_with_repair(task, step, version_id)
+    [(patch, result)] = engine._apply_step_with_repair(task, step, version_id)
 
     assert result is not None
     assert result.matched is True
@@ -113,7 +113,7 @@ def test_repair_rollbacks_and_retries_until_match(tmp_path):
     step = PlanStep(step_id="step_1", description="d", files=["a.py"])
     task = _make_task(str(workspace))
 
-    patch, result = engine._apply_step_with_repair(task, step, version_id)
+    [(patch, result)] = engine._apply_step_with_repair(task, step, version_id)
 
     assert result is not None
     assert result.matched is True
@@ -157,7 +157,7 @@ def test_repair_deterministic_mismatch_breaks_early(tmp_path):
     step = PlanStep(step_id="step_1", description="d", files=["a.py"])
     task = _make_task(str(workspace))
 
-    patch, result = engine._apply_step_with_repair(task, step, version_id)
+    [(patch, result)] = engine._apply_step_with_repair(task, step, version_id)
 
     assert result is not None
     assert result.matched is False
@@ -189,7 +189,7 @@ def test_repair_no_files_returns_handler_result(tmp_path):
     step = PlanStep(step_id="step_1", description="d", files=[])
     task = _make_task(str(workspace))
 
-    patch, result = engine._apply_step_with_repair(task, step, None)
+    [(patch, result)] = engine._apply_step_with_repair(task, step, None)
     assert result is None
     assert patch is not None
     assert patch.diff == "note only"

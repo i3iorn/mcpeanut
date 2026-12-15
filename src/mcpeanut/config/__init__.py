@@ -32,6 +32,7 @@ from __future__ import annotations
 from .runtime import (
     CLI_COLUMNS,
     DEFAULT_CONTEXT_LENGTH,
+    get_prompt,
     DEFAULT_MAX_ITERATIONS,
     DEFAULT_MAX_MESSAGES,
     DEFAULT_MAX_OUTPUT_TOKENS,
@@ -83,6 +84,7 @@ __all__ = [
     "CLI_COLUMNS",
     "MIN_COLUMNS",
     "VERBOSITY",
+    "get_prompt",
     "SHOW_SPINNER",
     "SHOW_STATUS_BAR",
     "DEFAULT_MAX_ITERATIONS",

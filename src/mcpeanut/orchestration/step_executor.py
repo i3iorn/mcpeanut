@@ -1,18 +1,22 @@
 from __future__ import annotations
 
 import json
+import re
 
 from peanut_core.messages import tool_result_message, user_message
 from peanut_mcp import MCPToolResult
 from peanut_tools import ToolCall, ToolExecutor, ToolRegistry
 from ..config import OrchestrationConfig
-from peanut_logging import get_logger
+from peanut_logging import get_logger, get_run_id
 from mcpeanut.console.output import output
 from .context import RunContext
-from .example_writer import ToolMatcherTrainingWriter
+from .example_writer import (
+    ToolMatcherTrainingWriter,
+    tool_schema_fingerprints,
+)
 from .models import PlanStep, StepAttempt, StepResult, ToolCallProposal
 from .tool_matcher import ToolMatcher
-from .validation import validate_tool_call
+from .validation import coerce_arguments, validate_tool_call
 
 # ============================================================
 # Running one plan step to a result
@@ -77,6 +81,7 @@ class StepExecutor:
         executor: ToolExecutor,
         config: OrchestrationConfig,
         training_example_writer: ToolMatcherTrainingWriter | None = None,
+        lessons=None,
     ) -> None:
 
         self.tool_matcher = tool_matcher
@@ -84,6 +89,121 @@ class StepExecutor:
         self.executor = executor
         self.config = config
         self.training_example_writer = training_example_writer
+        self.lessons = lessons
+
+    def _record_lesson(
+        self,
+        step_id: str,
+        error: str | None,
+        *,
+        proposal=None,
+        available_tools=(),
+        error_type: str = "",
+    ) -> None:
+        if self.lessons is None or not error:
+            return
+        try:
+            provider_name, model_name, _ = self._provider_snapshot()
+            tool_name = (
+                str(getattr(proposal, "name", "") or "")
+                if proposal is not None
+                else ""
+            )
+            tools_fingerprint = ""
+            tool_schema_hash = ""
+            if available_tools:
+                tools_fingerprint, schema_hashes = tool_schema_fingerprints(
+                    tuple(available_tools)
+                )
+                if tool_name:
+                    tool_schema_hash = schema_hashes.get(tool_name, "")
+            self.lessons.record(
+                error,
+                f"Step {step_id}: {error}",
+                source="tool_matcher",
+                role="planner",
+                tool_name=tool_name,
+                tool_schema_hash=tool_schema_hash,
+                tools_fingerprint=tools_fingerprint,
+                run_id=get_run_id(),
+                provider=provider_name,
+                model=model_name,
+                error_type=error_type,
+            )
+        except Exception:  # pragma: no cover - best-effort memory
+            pass
+
+    def _provider_snapshot(self) -> tuple[str, str, dict]:
+        """Best-effort provider/model/config snapshot for capture rows."""
+
+        provider = getattr(self.tool_matcher, "provider", None)
+        provider_name = ""
+        model_name = ""
+        config_dict: dict = {}
+
+        if provider is not None:
+            provider_name = str(
+                getattr(provider, "provider_name", "") or ""
+            )
+            try:
+                model_name = str(getattr(provider, "model", "") or "")
+            except Exception:
+                model_name = ""
+            try:
+                settings = getattr(provider, "config", None)
+                if settings is not None:
+                    for field_name in (
+                        "context_length",
+                        "max_output_tokens",
+                        "temperature",
+                    ):
+                        value = getattr(settings, field_name, None)
+                        if value is not None:
+                            config_dict[field_name] = value
+            except Exception:
+                config_dict = {}
+
+        return provider_name, model_name, config_dict
+
+    def _available_tools(
+        self, step: PlanStep, user_request: str
+    ) -> tuple:
+        """Tools offered to the tool matcher for this step.
+
+        Honours an optional per-role allowlist from mcpeanut.yaml and,
+        when the registry is larger than ``matcher_tool_limit``, narrows
+        it to the most relevant tools by keyword overlap so small
+        matcher models are not flooded with the whole MCP catalog.
+        """
+
+        tools = tuple(self.tools)
+
+        try:
+            role = self.config.role("tool_matcher")
+        except KeyError:
+            role = None
+        if role is not None and role.tools:
+            allowed = set(role.tools)
+            tools = tuple(tool for tool in tools if tool.name in allowed)
+
+        limit = getattr(self.config, "matcher_tool_limit", None)
+        if limit and len(tools) > limit:
+            text = f"{step.description} {user_request}"
+            terms = {
+                token
+                for token in re.findall(r"[A-Za-z0-9_]{3,}", text.lower())
+            }
+            scored = []
+            for index, tool in enumerate(tools):
+                haystack = (
+                    f"{tool.name} {getattr(tool, 'description', '')}".lower()
+                )
+                score = sum(1 for term in terms if term in haystack)
+                scored.append((-score, index, tool))
+            scored.sort(key=lambda item: (item[0], item[1]))
+            tools = tuple(tool for _score, _index, tool in scored[:limit])
+
+        return tools
 
     def execute(
             self,
@@ -106,11 +226,73 @@ class StepExecutor:
             user_request=user_request,
         )
 
-        known_tool_names = {tool.name for tool in self.tools}
+        known_tool_names = {tool.name for tool in self._available_tools(
+            step, user_request
+        )}
         attempts: list[StepAttempt] = []
+
+        provider_name, model_name, provider_config = self._provider_snapshot()
+
+        def capture_attempt(
+            *,
+            turn_messages,
+            available_tools,
+            response,
+            response_text,
+            attempt_number,
+            proposal=None,
+            coercions=(),
+            validation_errors=(),
+            execution=None,
+            outcome,
+            step_success=False,
+            verified_positive=False,
+            error=None,
+        ) -> None:
+            """Persist one attempt with full provenance/outcome metadata."""
+
+            if self.training_example_writer is None:
+                return
+            try:
+                self.training_example_writer.record(
+                    step=step,
+                    messages=list(turn_messages),
+                    available_tools=available_tools,
+                    response=response,
+                    attempt=attempt_number,
+                    run_id=get_run_id(),
+                    step_id=step.step_id,
+                    response_text=response_text,
+                    conversation=list(turn_messages),
+                    parsed_call=response,
+                    executed_call=proposal,
+                    coercions=list(coercions),
+                    validation_errors=list(validation_errors),
+                    execution=execution or {},
+                    outcome=outcome,
+                    step_success=step_success,
+                    verified_positive=verified_positive,
+                    error=error,
+                    provider=provider_name,
+                    model=model_name,
+                    provider_config=provider_config,
+                )
+            except Exception:  # pragma: no cover - capture must never break a run
+                logger.warning(
+                    "Failed to record training attempt.",
+                    extra={
+                        "event": "training_example_record_failed",
+                        "step_id": step.step_id,
+                        "attempt": attempt_number,
+                    },
+                    exc_info=True,
+                )
 
         output.verbosity(1, f"Step '{step.step_id}': {step.description}")
         output.verbosity(3, f"Context for step '{step.step_id}': {context_text}")
+
+        available_tools = ()
+        lesson_recorded = False
 
         for attempt_number in range(1, self.config.max_step_retries + 2):
 
@@ -119,7 +301,9 @@ class StepExecutor:
                 f"Step '{step.step_id}' attempt {attempt_number}: asking tool matcher..."
             )
 
-            available_tools = tuple(self.tools)
+            available_tools = self._available_tools(step, user_request)
+            attempt_messages = list(messages)
+            coercions: list[str] = []
 
             try:
                 raw_call, response_text = self.tool_matcher.propose_with_text(
@@ -154,6 +338,22 @@ class StepExecutor:
                     exc_info=True,
                 )
 
+                capture_attempt(
+                    turn_messages=attempt_messages,
+                    available_tools=available_tools,
+                    response=None,
+                    response_text=None,
+                    attempt_number=attempt_number,
+                    execution={
+                        "attempted": False,
+                        "success": False,
+                        "is_error": True,
+                        "error": error,
+                    },
+                    outcome="request_failed",
+                    error=error,
+                )
+
                 attempts.append(
                     StepAttempt(
                         attempt_number, None, (), None, error
@@ -162,14 +362,10 @@ class StepExecutor:
 
                 continue
 
-            if self.training_example_writer is not None:
-                self.training_example_writer.record(
-                    step=step,
-                    messages=list(messages),
-                    available_tools=available_tools,
-                    response=raw_call,
-                    attempt=attempt_number,
-                )
+            # Snapshot the conversation before any correction is
+            # appended, so provenance shows exactly what the model
+            # saw when it produced this reply.
+            turn_messages = list(messages)
 
             # ------------------------------------------------------------
             # No tool call proposed
@@ -198,6 +394,24 @@ class StepExecutor:
                     )
                     attempts.append(
                         StepAttempt(attempt_number, None, (), result, None)
+                    )
+
+                    capture_attempt(
+                        turn_messages=turn_messages,
+                        available_tools=available_tools,
+                        response=None,
+                        response_text=response_text,
+                        attempt_number=attempt_number,
+                        execution={
+                            "attempted": False,
+                            "success": True,
+                            "is_error": False,
+                            "error": None,
+                            "result_preview": response_text[:1000],
+                        },
+                        outcome="direct_answer",
+                        step_success=True,
+                        verified_positive=False,
                     )
 
                     output.verbosity(
@@ -243,6 +457,23 @@ class StepExecutor:
                     )
                 )
 
+                capture_attempt(
+                    turn_messages=turn_messages,
+                    available_tools=available_tools,
+                    response=None,
+                    response_text=response_text,
+                    attempt_number=attempt_number,
+                    validation_errors=(error,),
+                    execution={
+                        "attempted": False,
+                        "success": False,
+                        "is_error": False,
+                        "error": None,
+                    },
+                    outcome="no_tool_call",
+                    error=error,
+                )
+
                 # Naming the tools again costs nothing and removes
                 # any need for the model to recall them from the
                 # native tool schema alone, several turns into a
@@ -265,14 +496,38 @@ class StepExecutor:
                 name=raw_call.name,
                 arguments=raw_call.arguments,
             )
+            tool_def = self.tools.get(proposal.name)
+
+            # Small models frequently emit "20"/"true"/JSON-string args
+            # for typed fields; normalize common drift before validation
+            # so a semantically-correct call doesn't burn a retry.
+            if tool_def is not None and isinstance(proposal.arguments, dict):
+                normalized, attempt_coercions = coerce_arguments(
+                    tool_def.input_schema or {},
+                    proposal.arguments,
+                )
+                coercions.extend(attempt_coercions)
+                if attempt_coercions:
+                    proposal = ToolCallProposal(
+                        name=proposal.name,
+                        arguments=normalized,
+                    )
+                    logger.info(
+                        "Coerced tool arguments to schema types.",
+                        extra={
+                            "event": "tool_arguments_coerced",
+                            "step_id": step.step_id,
+                            "attempt": attempt_number,
+                            "tool_name": proposal.name,
+                            "coercions": attempt_coercions,
+                        },
+                    )
 
             output.verbosity(
                 1,
                 f"Step '{step.step_id}': matched tool '{proposal.name}'."
             )
             output.verbosity(2, f"Arguments: {proposal.arguments}")
-
-            tool_def = self.tools.get(proposal.name)
 
             validation_errors = validate_tool_call(
                 proposal,
@@ -311,6 +566,25 @@ class StepExecutor:
                     )
                 )
 
+                capture_attempt(
+                    turn_messages=turn_messages,
+                    available_tools=available_tools,
+                    response=raw_call,
+                    response_text=response_text,
+                    attempt_number=attempt_number,
+                    proposal=proposal,
+                    coercions=coercions,
+                    validation_errors=validation_errors,
+                    execution={
+                        "attempted": False,
+                        "success": False,
+                        "is_error": False,
+                        "error": None,
+                    },
+                    outcome="validation_failed",
+                    error="; ".join(validation_errors),
+                )
+
                 # A tool call was proposed (raw_call is not None
                 # here), so its tool_calls entry needs an
                 # answering tool message, not a bare user message
@@ -340,6 +614,14 @@ class StepExecutor:
                     step_id=step.step_id,
                 ):
                     # Skip remaining retries; proceed to exhaustion.
+                    self._record_lesson(
+                        step.step_id,
+                        attempts[-1].error,
+                        proposal=proposal,
+                        available_tools=available_tools,
+                        error_type="validation",
+                    )
+                    lesson_recorded = True
                     break
 
                 messages.append(
@@ -403,12 +685,40 @@ class StepExecutor:
                     )
                 )
 
+                capture_attempt(
+                    turn_messages=turn_messages,
+                    available_tools=available_tools,
+                    response=raw_call,
+                    response_text=response_text,
+                    attempt_number=attempt_number,
+                    proposal=proposal,
+                    coercions=coercions,
+                    execution={
+                        "attempted": True,
+                        "success": False,
+                        "is_error": True,
+                        "error": result.error_message,
+                        "result_preview": result.text[:1000],
+                        "result_chars": len(result.text),
+                    },
+                    outcome="execution_failed",
+                    error=result.error_message,
+                )
+
                 # Escalate faster on repeated identical errors.
                 if _escalate_on_repeated_error(
                     attempts,
                     logger=logger,
                     step_id=step.step_id,
                 ):
+                    self._record_lesson(
+                        step.step_id,
+                        attempts[-1].error,
+                        proposal=proposal,
+                        available_tools=available_tools,
+                        error_type="execution",
+                    )
+                    lesson_recorded = True
                     break
 
                 messages.append(
@@ -429,6 +739,28 @@ class StepExecutor:
                 StepAttempt(
                     attempt_number, proposal, (), result, None
                 )
+            )
+
+            capture_attempt(
+                turn_messages=turn_messages,
+                available_tools=available_tools,
+                response=raw_call,
+                response_text=response_text,
+                attempt_number=attempt_number,
+                proposal=proposal,
+                coercions=coercions,
+                execution={
+                    "attempted": True,
+                    "success": True,
+                    "is_error": False,
+                    "error": None,
+                    "result_preview": result.text[:1000],
+                    "result_chars": len(result.text),
+                    "metadata": result.metadata,
+                },
+                outcome="accepted",
+                step_success=True,
+                verified_positive=True,
             )
 
             output.verbosity(1, f"Step '{step.step_id}' succeeded.")
@@ -454,6 +786,16 @@ class StepExecutor:
         # ------------------------------------------------------------
         # Retry budget exhausted
         # ------------------------------------------------------------
+        if attempts and not lesson_recorded:
+            last_attempt = attempts[-1]
+            self._record_lesson(
+                step.step_id,
+                last_attempt.error or "retry budget exhausted",
+                proposal=last_attempt.proposal,
+                available_tools=available_tools,
+                error_type="exhausted",
+            )
+
         output.verbosity(
             1,
             f"Step '{step.step_id}' exhausted its retry budget ({len(attempts)} attempt(s))."

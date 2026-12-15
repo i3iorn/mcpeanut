@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import os
-
 from mcpeanut.agent import Agent
 from mcpeanut.internal_tools import InternalState
 from peanut_mcp import ServerConfig
@@ -9,27 +7,10 @@ from mcpeanut.feedback import ask_feedback
 from peanut_logging import get_logger
 from peanut_mcp import MCPServerManager
 from mcpeanut.orchestration import Orchestrator
-from peanut_pipeline import Pipeline, load_agents, PipelineState
 from peanut_core.stop import StopRequest, StopRequested
 from peanut_tools import ToolRegistry
 
 _logger = get_logger("interactive_shell.agent_runner")
-
-# The `pipeline` package is still a scaffold: its agents are
-# placeholders that emit "[planning] ..." text rather than doing real
-# work. Loading it from ./config/agents by default silently shadowed
-# the orchestrator in any checkout that happened to have that
-# directory, so it is opt-in until the agents are implemented.
-_AGENT_PIPELINE_ENV_VAR = "MCPEANUT_AGENT_PIPELINE"
-
-
-def _agent_pipeline_enabled() -> bool:
-    return os.environ.get(_AGENT_PIPELINE_ENV_VAR, "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
 
 
 class AgentRunner:
@@ -58,24 +39,10 @@ class AgentRunner:
         # registry (the same object in normal wiring).
         self.tools = tools if tools is not None else agent.executor.registry
         self.internal_state = internal_state
-        self.pipeline = Pipeline()
-        if _agent_pipeline_enabled():
-            _logger.warning(
-                "Experimental agent pipeline enabled via %s; "
-                "its agents are placeholders and do not call a model.",
-                _AGENT_PIPELINE_ENV_VAR,
-                extra={"event": "agent_pipeline_enabled"},
-            )
-            try:
-                for cfg_agent in load_agents():
-                    self.pipeline.add(cfg_agent)
-            except Exception:
-                _logger.exception(
-                    "Failed to load the experimental agent pipeline.",
-                    extra={"event": "agent_pipeline_load_failed"},
-                )
         self.agent = agent
-
+        self.last_run_id: str = ""
+        self.last_role: str = ""
+        self.last_outcome: str = ""
         # The orchestrator has no persistent Conversation the way
         # the plain runner loop does — Orchestrator.run() builds a
         # fresh RunContext per call — so without this, every prompt
@@ -148,8 +115,14 @@ class AgentRunner:
         """
 
         if self.orchestrator is not None:
+            same_provider = (
+                getattr(self.orchestrator, "provider", None)
+                == agent.get_provider_name()
+            )
             self.orchestrator.switch_stage_models(
-                agent.get_provider_name(), agent.get_model_name()
+                agent.get_provider_name(),
+                agent.get_model_name(),
+                preserve_configured_models=same_provider,
             )
 
         prev_agent = self.agent
@@ -216,12 +189,6 @@ class AgentRunner:
         stop: StopRequest | None = None,
         use_orchestrator: bool = True,
     ) -> str:
-        if use_orchestrator and self.pipeline.agents:
-            state = PipelineState(prompt=prompt)
-            result_state = self.pipeline.run(state)
-            answer = result_state.output or ""
-            self._turn_history.append((prompt, answer))
-            return answer
         if use_orchestrator and self.orchestrator is not None:
             result = self.orchestrator.run(
                 prompt,
@@ -240,14 +207,38 @@ class AgentRunner:
 
             answer = result.answer
             self._turn_history.append((prompt, answer))
+            run_id = getattr(result, "run_id", "") or ""
+            success = getattr(result, "success", True)
+            self.last_run_id = run_id
+            self.last_role = "orchestrator"
+            self.last_outcome = "success" if success else "failed"
+            ask_feedback(
+                prompt=prompt,
+                answer=answer,
+                model=self.agent.get_model_name(),
+                run_id=run_id,
+                role="orchestrator",
+                provider=self.agent.get_provider_name(),
+                outcome=self.last_outcome,
+                source="orchestrator",
+            )
             return answer
         # Plain agent loop: used for casual/conversational prompts and
         # whenever the orchestrator is disabled or bypassed.
-        answer = self.agent.run(prompt, stop=stop)
+        result = self.agent.run_result(prompt, stop=stop)
+        answer = result.content
+        self.last_run_id = result.run_id
+        self.last_role = "plain_agent"
+        self.last_outcome = result.stop_reason
         ask_feedback(
             prompt=prompt,
             answer=answer,
             model=self.agent.get_model_name(),
+            run_id=result.run_id,
+            role="plain_agent",
+            provider=self.agent.get_provider_name(),
+            outcome=result.stop_reason,
+            source="plain_agent",
         )
         return answer
 

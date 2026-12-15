@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 
 from peanut_providers import ModelSettings, available_providers, create_provider
 from ..config import (
@@ -8,7 +9,12 @@ from ..config import (
     DEFAULT_MAX_OUTPUT_TOKENS,
     DEFAULT_PROVIDER,
 )
-from mcpeanut.evaluation import EvalDatasetError, load_eval_cases, run_eval
+from mcpeanut.evaluation import (
+    EvalDatasetError,
+    check_eval_gates,
+    load_eval_cases,
+    run_eval,
+)
 from peanut_logging import get_logger
 from mcpeanut.orchestration import tool_matcher_system_prompt
 from mcpeanut.console.output import output
@@ -110,6 +116,47 @@ def build_eval_parser() -> argparse.ArgumentParser:
         help="Show at most N failing cases (default: 10; 0 to hide).",
     )
 
+    parser.add_argument(
+        "--min-tool-accuracy",
+        type=float,
+        default=None,
+        metavar="RATE",
+        help=(
+            "Fail (exit 1) when tool accuracy is below RATE (0.0-1.0)."
+        ),
+    )
+
+    parser.add_argument(
+        "--min-exact-match",
+        type=float,
+        default=None,
+        metavar="RATE",
+        help=(
+            "Fail (exit 1) when exact-match accuracy is below RATE (0.0-1.0)."
+        ),
+    )
+
+    parser.add_argument(
+        "--baseline",
+        default=None,
+        metavar="FILE",
+        help=(
+            "Path to a prior `mcpeanut eval --json` output; fail when the "
+            "new run regresses beyond --baseline-max-drop."
+        ),
+    )
+
+    parser.add_argument(
+        "--baseline-max-drop",
+        type=float,
+        default=0.0,
+        metavar="DELTA",
+        help=(
+            "Allowed accuracy drop versus --baseline before failing "
+            "(default: 0.0, no regression allowed)."
+        ),
+    )
+
     return parser
 
 
@@ -164,16 +211,40 @@ def run_eval_command(argv: list[str]) -> int:
         ),
     )
 
+    baseline_data = None
+    if args.baseline:
+        try:
+            with open(args.baseline, "r", encoding="utf-8") as handle:
+                baseline_data = json.load(handle)
+        except (OSError, json.JSONDecodeError) as exc:
+            parser.error(f"cannot read --baseline {args.baseline!r}: {exc}")
+        if not isinstance(baseline_data, dict):
+            parser.error("--baseline must contain a JSON object")
+
     report = run_eval(
         provider,
         cases,
         system_prompt=tool_matcher_system_prompt(),
         parallel=args.parallel,
     )
+    gate_failures = check_eval_gates(
+        report,
+        min_tool_accuracy=args.min_tool_accuracy,
+        min_exact_match=args.min_exact_match,
+        baseline=baseline_data,
+        baseline_max_drop=args.baseline_max_drop,
+    )
+    exit_code = 1 if gate_failures else 0
 
     if args.as_json:
-        output.json({**report.to_dict(), "skipped_rows": len(skipped)})
-        return 0
+        output.json(
+            {
+                **report.to_dict(),
+                "skipped_rows": len(skipped),
+                "gate_failures": gate_failures,
+            }
+        )
+        return exit_code
 
     if args.output_jsonl:
         for outcome in report.outcomes:
@@ -187,11 +258,14 @@ def run_eval_command(argv: list[str]) -> int:
                 "error": outcome.error,
             }
             output.json(line)
-        return 0
+        return exit_code
 
     _print_report(report, skipped=skipped, show_failures=args.show_failures)
 
-    return 0
+    for failure in gate_failures:
+        output.error(f"eval gate failed: {failure}")
+
+    return exit_code
 
 
 def _default_tool_matcher_model() -> str:

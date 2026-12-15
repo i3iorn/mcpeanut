@@ -1,4 +1,5 @@
 from collections.abc import Callable
+import inspect
 import time
 
 from .status_bar import RunStats, collect_snapshot, format_status_line
@@ -109,6 +110,18 @@ class InteractiveSession:
         # back the result, not just whatever's printed to stderr.
         self.response_sink = response_sink
 
+        # Handle handler implementations (including test doubles) that
+        # predate the optional run-provenance kwargs.
+        try:
+            handle = getattr(commands, "handle", None)
+            self._handler_accepts_run_meta = bool(
+                callable(handle)
+                and "last_run_id"
+                in inspect.signature(handle).parameters
+            )
+        except (TypeError, ValueError, AttributeError):  # pragma: no cover
+            self._handler_accepts_run_meta = False
+
     def run(self) -> None:
         self._started_at = time.monotonic()
         if self.show_banner:
@@ -154,12 +167,29 @@ class InteractiveSession:
                     },
                 )
 
+                handle_kwargs = {
+                    "context_length": self.runner.context_length,
+                    "max_output_tokens": self.runner.max_output_tokens,
+                    "turn_history": self.runner._turn_history,
+                }
+                if self._handler_accepts_run_meta:
+                    handle_kwargs.update(
+                        {
+                            "last_run_id": getattr(self.runner, "last_run_id", ""),
+                            "last_role": getattr(self.runner, "last_role", ""),
+                            "last_outcome": getattr(
+                                self.runner, "last_outcome", ""
+                            ),
+                            "provider_name": _provider_name(
+                                getattr(self.runner.agent, "provider", None)
+                            )
+                            or "",
+                        }
+                    )
                 result = self.commands.handle(
                     prompt,
                     self.last_answer,
-                    context_length=self.runner.context_length,
-                    max_output_tokens=self.runner.max_output_tokens,
-                    turn_history=self.runner._turn_history,
+                    **handle_kwargs,
                 )
 
                 class_name, payload = result.to_log()

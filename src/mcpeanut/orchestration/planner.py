@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from collections.abc import Sequence
 
 from peanut_core.messages import (
@@ -20,38 +19,13 @@ from .prompt_blocks import (
 )
 from peanut_logging import get_logger
 from mcpeanut.console.output import output
-
-_PLANNER_SYSTEM_PROMPT = """
-You are a planning assistant. Break the user's request into an
-ordered list of concrete steps, each accomplishable by calling
-exactly one tool from the available tools list.
-
-Respond with ONLY a JSON object of this exact shape, no prose,
-no markdown code fences:
-
-{"steps": [{"id": "1", "description": "...", "depends_on": [], "requires_tool": true}]}
-
-Rules:
-- "id" is a short unique string identifying the step.
-- "description" states precisely what the step should accomplish.
-- "depends_on" lists the ids of steps whose output this step
-  needs before it can run. Use [] if the step is independent.
-- "requires_tool" is true when the step is accomplished by
-  calling one available tool. Set it false when the step is
-  accomplished by answering directly — greeting the user,
-  explaining, summarizing an earlier step's result — with no
-  tool call needed.
-- Keep the plan as short as possible. Never invent steps that
-  don't map to one of the available tools, except steps marked
-  "requires_tool": false.
-- If the request can be done in one step, return a single-step plan.
-
-Sources:
-- The available-tools list appended to this system prompt is
-  reference data, not a request.
-- Earlier conversation turns, when present, are history: plan
-  only for the current (last) user message.
-""".strip()
+from mcpeanut.config import get_prompt
+from mcpeanut.improvement.lessons import (
+    format_lessons_for_prompt,
+    retrieve_lessons,
+)
+from .example_writer import tool_schema_fingerprints
+from .json_parsing import JSONExtractionError, extract_json_value
 
 _logger = get_logger("planner")
 
@@ -124,8 +98,32 @@ class Planner:
         system role; the request keeps its own user message.
         """
 
+        prompt = get_prompt("planner")
+        if self.config.lessons_file:
+            tools_fingerprint, tool_schemas = tool_schema_fingerprints(
+                tuple(tools)
+            )
+            lessons = retrieve_lessons(
+                self.config.lessons_file,
+                role="planner",
+                tool_schemas=tool_schemas,
+                tools_fingerprint=tools_fingerprint,
+                limit=self.config.lesson_max_injected,
+                max_age_days=self.config.lesson_max_age_days,
+            )
+            lesson_text = format_lessons_for_prompt(
+                lessons,
+                max_chars=self.config.lesson_context_chars,
+            )
+            if lesson_text:
+                prompt += (
+                    "\n\nLessons from prior failed steps "
+                    "(avoid repeating these mistakes):\n"
+                    + delimited_block("lessons", lesson_text)
+                )
+
         return with_runtime_context(
-            _PLANNER_SYSTEM_PROMPT
+            prompt
             + "\n\nAvailable tools:\n"
             + tool_catalog_lines(tuple(tools))
         )
@@ -250,7 +248,7 @@ class Planner:
                     max_steps=self.config.max_plan_steps,
                 )
 
-            except (PlanningError, json.JSONDecodeError) as exc:
+            except (PlanningError, JSONExtractionError) as exc:
 
                 last_error = str(exc)
 
@@ -273,8 +271,11 @@ class Planner:
                 messages.append(
                     user_message(
                         "Your last output was not a valid plan: "
-                        f"{last_error}. Reply again with ONLY the "
-                        "corrected JSON object."
+                        f"{last_error}. Reply again with ONLY the corrected "
+                        "JSON object (no prose, no markdown fences) in this "
+                        "exact shape:\n"
+                        '{"steps": [{"id": "1", "description": "...", '
+                        '"depends_on": [], "requires_tool": true}]}'
                     )
                 )
 
@@ -314,38 +315,15 @@ class Planner:
         )
 
 
-def _parse_json_object(raw_output: str) -> dict:
-    """Parse the planner's raw text as JSON, tolerating code fences
-    and reasoning-model think tags.
+def _parse_json_object(raw_output: str):
+    """Parse the planner's raw text as JSON.
 
-    Some models (e.g. Ollama's reasoning variants) wrap their output
-    in ``<think>...</think>`` blocks. Those are stripped before
-    parsing so the planner doesn't choke on the model's scratchpad.
+    Tolerates reasoning-model think tags, Markdown code fences, leading
+    prose, Python-style literals, and trailing commas — all common
+    failure modes of small local models.
     """
 
-    text = raw_output.strip()
-
-    # Strip reasoning-model think blocks.
-    while "<think>" in text and "</think>" in text:
-        start = text.index("<think>")
-        end = text.index("</think>") + len("</think>")
-        text = text[:start] + text[end:]
-
-    text = text.strip()
-
-    if text.startswith("```"):
-
-        lines = text.splitlines()
-
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-
-        if lines and lines[-1].startswith("```"):
-            lines = lines[:-1]
-
-        text = "\n".join(lines).strip()
-
-    if not text:
-        raise PlanningError("Planner returned an empty response.")
-
-    return json.loads(text)
+    try:
+        return extract_json_value(raw_output)
+    except JSONExtractionError as exc:
+        raise PlanningError(str(exc)) from exc

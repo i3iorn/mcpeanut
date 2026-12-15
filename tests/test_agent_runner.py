@@ -24,7 +24,9 @@ class FakeOrchestrator:
         self.calls: list[tuple[str, str | None]] = []
         self.swaps: list[tuple[str, str]] = []
 
-    def switch_stage_models(self, provider_name: str, model: str) -> None:
+    def switch_stage_models(
+        self, provider_name: str, model: str, **kwargs
+    ) -> None:
         self.swaps.append((provider_name, model))
 
     def run(self, prompt: str, *, session_context: str | None = None, stop=None):
@@ -209,34 +211,20 @@ def _write_agent_config(tmp_path):
     )
 
 
-def test_agent_pipeline_is_opt_in(monkeypatch, tmp_path):
-    """A checkout with ./config/agents must not silently replace the
-    orchestrator with the placeholder pipeline."""
-
-    _write_agent_config(tmp_path)
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("MCPEANUT_AGENT_PIPELINE", raising=False)
-
-    orchestrator = FakeOrchestrator()
-    runner = build_runner(orchestrator=orchestrator)
-
-    assert runner.pipeline.agents == []
-    assert runner.run("hello") == "answer to: hello"
-    assert orchestrator.calls == [("hello", None)]
-
-
-def test_agent_pipeline_can_be_enabled_explicitly(monkeypatch, tmp_path):
-    """Setting the opt-in variable loads the scaffold without a
-    silent failure if its files are malformed."""
+def test_placeholder_agent_pipeline_is_gone(monkeypatch, tmp_path):
+    """The scaffold pipeline must not replace the orchestrator, even
+    when a legacy ./config/agents directory or env var is present."""
 
     _write_agent_config(tmp_path)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("MCPEANUT_AGENT_PIPELINE", "1")
 
-    runner = build_runner()
+    orchestrator = FakeOrchestrator()
+    runner = build_runner(orchestrator=orchestrator)
 
-    assert runner.pipeline.agents
-    assert runner.run("hello").startswith("[planning]")
+    assert not hasattr(runner, "pipeline")
+    assert runner.run("hello") == "answer to: hello"
+    assert orchestrator.calls == [("hello", None)]
 
 
 def test_reload_servers_populates_the_construction_time_registry():

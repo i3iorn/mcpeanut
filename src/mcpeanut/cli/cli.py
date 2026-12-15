@@ -8,12 +8,14 @@ from urlps import parse_url
 from .config_command import run_config_command
 from .daemon_command import run_daemon_command
 from .eval_command import run_eval_command
+from .finetune_command import run_finetune_command
 from .coding_command import build_coding_parser
 from .validate_command import build_validate_parser
 from .version_command import run_version_command
 from .watch_command import run_watch_command
 from .task_command import run_task_command
 from .log_command import run_log_command
+from ..improvement.command import run_improve_command
 from .interactive_shell import interactive_shell
 from .interactive_shell.stop_control import KeyStopWatcher, _resolve_stop_key
 from .parser import build_parser
@@ -215,8 +217,14 @@ def main() -> int:
     if argv and argv[0] == "config":
         return run_config_command(argv[1:])
 
+    if argv and argv[0] == "improve":
+        return run_improve_command(argv[1:])
+
     if argv and argv[0] == "eval":
         return run_eval_command(argv[1:])
+
+    if argv and argv[0] == "finetune":
+        return run_finetune_command(argv[1:])
 
     if argv and argv[0] == "coding":
         if daemon_is_running(default_socket_path()):

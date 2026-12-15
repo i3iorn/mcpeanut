@@ -26,6 +26,12 @@ class CommandInput:
     # Conversation history (prompt -> answer turns), for /history.
     turn_history: list[tuple[str, str]] | None = None
 
+    # Provenance of the last answer, for structured feedback records.
+    run_id: str = ""
+    role: str = ""
+    outcome: str = ""
+    provider_name: str = ""
+
     def get(
         self,
         name: str,

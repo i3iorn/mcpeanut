@@ -242,6 +242,7 @@ class TaskState:
     findings: List[InvestigationFinding] = field(default_factory=list)
     created_at: float = 0.0
     updated_at: float = 0.0
+    completed_step_ids: List[str] = field(default_factory=list)
     _version_ids: List[dict] = field(default_factory=list, repr=False)
 
     def __post_init__(self) -> None:

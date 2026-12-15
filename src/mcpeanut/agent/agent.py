@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from peanut_logging import get_logger
+from dataclasses import replace
+
+from peanut_logging import get_logger, run_context
 from mcpeanut.console.output import output
 from peanut_core.runtime_context import runtime_context
 from peanut_core.stop import StopRequest, StopRequested
@@ -8,9 +10,10 @@ from peanut_core.stop import StopRequest, StopRequested
 from peanut_tools import ToolExecutor
 from peanut_providers import ProviderMessage, ProviderClient
 from .config import AgentConfig
-from .loop import AgentLoop
-from .conversation import Conversation
+from .conversation import Conversation, ConversationLimits
+from .loop import AgentLoop, AgentResult
 from .tool_runner import ToolRunner
+from mcpeanut.config import DEFAULT_MAX_MESSAGES
 
 _logger = get_logger("agent")
 
@@ -35,7 +38,7 @@ class Agent:
         self.executor = executor
         self._loop_class = loop_class or AgentLoop
 
-        self.conversation = Conversation()
+        self.conversation = Conversation(limits=_conversation_limits(provider))
 
         self.tool_runner = ToolRunner(self.executor)
 
@@ -54,8 +57,6 @@ class Agent:
     # ========================================================
 
     def with_new_model(self, requested_model: str) -> Agent:
-        from dataclasses import replace
-
         updated_config = replace(
             self.provider.config,
             model=requested_model,
@@ -115,11 +116,38 @@ class Agent:
         *,
         stop: StopRequest | None = None,
     ) -> str:
-        """Run the runner against a user prompt.
+        """Run the runner against a user prompt and return the answer text.
+
+        Backwards-compatible wrapper around :meth:`run_result`; callers
+        that need the structured termination reason should use
+        :meth:`run_result` directly.
+        """
+
+        return self.run_result(prompt, stop=stop).content
+
+    def run_result(
+        self,
+        prompt: str,
+        *,
+        stop: StopRequest | None = None,
+    ) -> AgentResult:
+        """Run the runner with a run-scoped logging id attached to the result."""
+
+        with run_context() as run_id:
+            result = self._run_result(prompt, stop=stop)
+            return replace(result, run_id=run_id)
+
+    def _run_result(
+        self,
+        prompt: str,
+        *,
+        stop: StopRequest | None = None,
+    ) -> AgentResult:
+        """Run the runner against a user prompt and return a structured result.
 
         `stop`, when given, is checked at the top of every loop
-        iteration; a requested stop raises StopRequested there
-        instead of making another model call.
+        iteration and before each tool call; a requested stop raises
+        StopRequested instead of making another model call.
         """
 
         _logger.info(
@@ -153,14 +181,16 @@ class Agent:
                 loop = self._loop_class(self) if self._loop_class else AgentLoop(self)
                 result = loop.run(stop=stop, spinner=spinner)
 
-                is_limit = result == self._iteration_limit_message()
+                is_limit = result.stop_reason == "iteration_limit"
 
                 _logger.info(
                     "Agent run completed." if not is_limit else "Agent run completed (limit reached).",
                     extra={
                         "event": "agent_run_completed" if not is_limit else "agent_run_limit_reached",
                         "success": not is_limit,
-                        "result_preview": result[:200],
+                        "stop_reason": result.stop_reason,
+                        "iterations": result.iterations,
+                        "result_preview": result.content[:200],
                     },
                 )
 
@@ -245,11 +275,16 @@ class Agent:
             f"{[tc.name for tc in response.tool_calls]}"
         )
 
-    def _ask_model(self, spinner: object | None = None) -> ProviderMessage:
+    def _ask_model(
+        self,
+        spinner: object | None = None,
+        tools: tuple | None = None,
+    ) -> ProviderMessage:
         self._log_model_request()
+        offered = self.get_registered_tools() if tools is None else tools
         response = self.provider.chat(
             messages=self.conversation.messages,
-            tools=self.get_registered_tools(),
+            tools=offered,
             system=self.conversation.system_prompt,
         )
         self._log_model_reply(response)
@@ -263,3 +298,26 @@ class Agent:
             f"({self.config.max_iterations}) "
             "before finishing the request."
         )
+
+
+def _conversation_limits(provider: object) -> ConversationLimits:
+    """Derive conversation budgets from the provider's model settings.
+
+    Message count is the configured default; when the provider exposes
+    context_length/max_output_tokens (the real adapters do), reserve
+    the output budget and trim by estimated input tokens as well.
+    """
+
+    settings = getattr(provider, "config", None)
+    context_length = getattr(settings, "context_length", None)
+    max_output_tokens = getattr(settings, "max_output_tokens", None)
+
+    max_tokens = None
+    if isinstance(context_length, int) and context_length > 0:
+        reserve = max_output_tokens if isinstance(max_output_tokens, int) else 0
+        max_tokens = max(256, context_length - max(0, reserve))
+
+    return ConversationLimits(
+        max_messages=DEFAULT_MAX_MESSAGES,
+        max_tokens=max_tokens,
+    )

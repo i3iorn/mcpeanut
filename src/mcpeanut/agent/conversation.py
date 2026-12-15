@@ -6,6 +6,7 @@ from typing import Any
 
 from peanut_core.messages import (
     TOOL_ROLE,
+    USER_ROLE,
     ConversationMessage,
     NeutralToolCall,
     assistant_message,
@@ -22,13 +23,23 @@ _logger = get_logger("agent.conversation")
 
 @dataclass(frozen=True)
 class ConversationLimits:
-    """Limits used to prevent unbounded conversation growth."""
+    """Limits used to prevent unbounded conversation growth.
+
+    `max_messages` bounds message count; `max_tokens`, when set, bounds
+    the estimated token footprint of the message list (plain character
+    heuristic — deliberately cheap and provider-agnostic). Trimming is
+    always done in whole-turn / whole tool-exchange units so a
+    tool_call and its tool_result never get split apart.
+    """
 
     max_messages: int = DEFAULT_MAX_MESSAGES
+    max_tokens: int | None = None
 
     def __post_init__(self) -> None:
         if self.max_messages < 1:
             raise ValueError("max_messages must be greater than zero.")
+        if self.max_tokens is not None and self.max_tokens < 1:
+            raise ValueError("max_tokens must be greater than zero.")
 
 
 class Conversation:
@@ -236,27 +247,50 @@ class Conversation:
         )
 
     def _enforce_message_limit(self) -> None:
-        """Keep the conversation within its configured budget.
+        """Keep the conversation within its configured budgets.
 
-        The oldest messages are dropped first. The system prompt
-        is not a message, so nothing needs preserving here.
+        The oldest complete turn (or, inside a single long tool-using
+        turn, the oldest assistant/tool exchange after the opening user
+        message) is dropped first. Never splits an assistant tool_call
+        from the tool messages answering it and never leaves a tool
+        message at the front, which would make the conversation invalid
+        for providers that enforce the call/result pairing.
         """
 
-        if len(self._messages) <= self.limits.max_messages:
-            return
+        removed_count = 0
 
-        removed_count = len(self._messages) - self.limits.max_messages
+        while True:
+            over_count = len(self._messages) > self.limits.max_messages
+            over_tokens = (
+                self.limits.max_tokens is not None
+                and _estimate_tokens(self._messages) > self.limits.max_tokens
+            )
+            if not (over_count or over_tokens):
+                break
 
-        self._messages = self._messages[-self.limits.max_messages:]
+            groups = _turn_groups(self._messages)
+            if len(groups) > 1:
+                first = groups[0]
+                self._messages = self._messages[len(first):]
+                removed_count += len(first)
+                continue
 
-        _logger.warning(
-            "Conversation history truncated.",
-            extra={
-                "event": "conversation_truncated",
-                "removed_message_count": removed_count,
-                "message_count": len(self._messages),
-            },
-        )
+            trimmed = _drop_oldest_exchange(self._messages)
+            if trimmed is None or len(trimmed) == len(self._messages):
+                break
+            removed_count += len(self._messages) - len(trimmed)
+            self._messages = trimmed
+
+        if removed_count:
+            _logger.warning(
+                "Conversation history truncated.",
+                extra={
+                    "event": "conversation_truncated",
+                    "removed_message_count": removed_count,
+                    "message_count": len(self._messages),
+                    "estimated_tokens": _estimate_tokens(self._messages),
+                },
+            )
 
     # --------------------------------------------------------
     # Validation
@@ -282,3 +316,79 @@ class Conversation:
             return repr(value)
 
         return str(value)
+
+
+# ============================================================
+# Trimming helpers
+# ============================================================
+
+
+def _turn_groups(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Split messages into turns, each starting at a user message."""
+
+    groups: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    for message in messages:
+        if message.get("role") == USER_ROLE and current:
+            groups.append(current)
+            current = []
+        current.append(message)
+    if current:
+        groups.append(current)
+    return groups
+
+
+def _estimate_tokens(messages: list[dict[str, Any]]) -> int:
+    """Cheap provider-agnostic token estimate (~4 chars per token)."""
+
+    total = 0
+    for message in messages:
+        content = str(message.get("content") or "")
+        tool_calls = message.get("tool_calls") or ()
+        total += len(content) // 4 + 4
+        if tool_calls:
+            total += len(repr(tool_calls)) // 4
+    return total
+
+
+def _drop_oldest_exchange(
+    messages: list[dict[str, Any]],
+) -> list[dict[str, Any]] | None:
+    """Drop one complete oldest exchange, preserving a leading user turn.
+
+    Returns None when nothing safe can be dropped (one message left, or
+    the only remaining content is the opening user message).
+    """
+
+    if len(messages) <= 1:
+        return None
+
+    head = [messages[0]] if messages[0].get("role") == USER_ROLE else []
+    rest = messages[len(head):]
+    if not rest:
+        return None
+
+    first = rest[0]
+    if first.get("role") == "assistant" and first.get("tool_calls"):
+        # Drop the assistant tool-call turn plus every tool result
+        # answering it as one atomic unit.
+        cut = 1
+        while cut < len(rest) and rest[cut].get("role") == TOOL_ROLE:
+            cut += 1
+        rest = rest[cut:]
+    elif first.get("role") == TOOL_ROLE:
+        cut = 0
+        while cut < len(rest) and rest[cut].get("role") == TOOL_ROLE:
+            cut += 1
+        rest = rest[cut:]
+    else:
+        rest = rest[1:]
+
+    if not head and rest:
+        # A conversation without a leading user turn must still never
+        # begin with a tool result.
+        while rest and rest[0].get("role") == TOOL_ROLE:
+            rest = rest[1:]
+
+    trimmed = head + rest
+    return trimmed if trimmed != messages else None

@@ -926,3 +926,79 @@ def test_switch_stage_models_rebuilds_all_stages_on_the_new_provider(
     assert orchestrator.planner_client is orchestrator.planner.provider
     assert orchestrator.tool_matcher_client is orchestrator.tool_matcher.provider
     assert orchestrator.synthesizer_client is orchestrator.synthesizer.provider
+
+
+def test_enabled_verifier_can_reject_answer_and_trigger_replan():
+    from dataclasses import replace
+
+    base = OrchestrationConfig(max_replans=1)
+    config = replace(
+        base,
+        roles=tuple(
+            replace(role, enabled=True) if role.name == "verifier" else role
+            for role in base.roles
+        ),
+    )
+    orchestrator, mcp = build_orchestrator(config=config)
+    assert orchestrator.verifier is not None
+
+    orchestrator.planner_client = FakeProvider(
+        [FakeMessage(content=one_step_plan()), FakeMessage(content=one_step_plan())]
+    )
+    orchestrator.planner.provider = orchestrator.planner_client
+    call = NeutralToolCall(id="call_1", name="search", arguments={})
+    orchestrator.tool_matcher_client = FakeProvider(
+        [FakeMessage(tool_calls=(call,)), FakeMessage(tool_calls=(call,))]
+    )
+    orchestrator.tool_matcher.provider = orchestrator.tool_matcher_client
+    orchestrator.synthesizer_client = FakeProvider(
+        [FakeMessage(content="first answer"), FakeMessage(content="second answer")]
+    )
+    orchestrator.synthesizer.provider = orchestrator.synthesizer_client
+    orchestrator.verifier.provider = FakeProvider(
+        [
+            FakeMessage(content='{"verdict": "fail", "reason": "unsupported"}'),
+            FakeMessage(content='{"verdict": "pass", "reason": "grounded"}'),
+        ]
+    )
+
+    result = orchestrator.run("do the thing")
+
+    assert result.success is True
+    assert result.answer == "second answer"
+    assert result.replans_used == 1
+    assert len(orchestrator.verifier.provider.calls) == 2
+    assert len(mcp.calls) == 2
+
+
+def test_same_provider_model_switch_preserves_pinned_stage_models(monkeypatch):
+    from types import SimpleNamespace
+
+    created = []
+
+    def fake_create(provider, settings):
+        created.append((provider, settings.model))
+        return SimpleNamespace(provider_name=provider, model=settings.model)
+
+    monkeypatch.setattr(
+        "mcpeanut.orchestration.stages.create_provider", fake_create
+    )
+    config = OrchestrationConfig(
+        planner_model="",
+        tool_matcher_model="functiongemma",
+        synthesizer_model="",
+    )
+    orchestrator = Orchestrator(
+        default_model="m",
+        mcp=FakeMCP(),
+        tools=ToolRegistry(),
+        config=config,
+        provider="ollama",
+    )
+    orchestrator.switch_stage_models(
+        "ollama", "new-model", preserve_configured_models=True
+    )
+
+    assert orchestrator.planner.provider.model == "new-model"
+    assert orchestrator.tool_matcher.provider.model == "functiongemma"
+    assert orchestrator.synthesizer.provider.model == "new-model"

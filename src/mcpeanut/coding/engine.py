@@ -77,15 +77,19 @@ def _build_search_terms(requirements: TaskRequirements) -> List[str]:
 
 @runtime_checkable
 class PatchHandler(Protocol):
-    """One step of a coding task: apply a plan step and return the patch.
+    """One step of a coding task: apply a plan step and return its patch.
 
     The engine calls `handler.apply(task_state, step)` to execute one
     step. The handler may record the patch in task state and return
-    a :class:`PatchRecord`, or raise a :class:`PatchError` if the step
-    cannot be completed.
+    a :class:`PatchRecord` (or a list of them for a multi-file step),
+    or raise a :class:`PatchError` if the step cannot be completed. The
+    returned diff is the handler's *claim* about what changed; the
+    engine validates it independently against the pre-step snapshot.
     """
 
-    def apply(self, task_state: TaskState, step: PlanStep) -> PatchRecord: ...
+    def apply(
+        self, task_state: TaskState, step: PlanStep
+    ) -> PatchRecord | list[PatchRecord]: ...
 
 
 class PatchError(Exception):
@@ -184,29 +188,79 @@ class CodingEngine:
         self.state_store.create_task(task)
         return task
 
+    @staticmethod
+    def _as_records(raw) -> list[PatchRecord]:
+        if raw is None:
+            return []
+        if isinstance(raw, (list, tuple)):
+            return [record for record in raw if record is not None]
+        return [raw]
+
+    def _validate_records(
+        self,
+        task: TaskState,
+        records: list[PatchRecord],
+        version_id: Optional[str],
+        step_files: list[str],
+    ) -> list[tuple[PatchRecord, Optional[DiffValidationResult]]]:
+        validated: list[tuple[PatchRecord, Optional[DiffValidationResult]]] = []
+        for record in records:
+            path = record.path or (step_files[0] if step_files else "")
+            target = Path(task.workspace) / path
+            modified = target.read_text(encoding="utf-8") if target.exists() else ""
+            original = ""
+            if version_id is not None:
+                try:
+                    original = read_original_from_snapshot(
+                        self.store, version_id, path, project_root=task.workspace
+                    )
+                except Exception as exc:  # pragma: no cover - defensive
+                    task.findings.append(
+                        InvestigationFinding(
+                            file_path=path,
+                            symbol=record.step_id,
+                            detail=f"could not recover original from snapshot: {exc}",
+                        )
+                    )
+            validated.append(
+                (
+                    record,
+                    validate_patch(
+                        record, original=original, modified=modified, path=path
+                    ),
+                )
+            )
+        return validated
+
     def _apply_step_with_repair(
         self,
         task: TaskState,
         step: PlanStep,
         version_id: Optional[str],
-    ) -> tuple[Optional[PatchRecord], Optional[DiffValidationResult]]:
-        """Apply one step's patch, validating and repairing on mismatch.
+    ) -> list[tuple[PatchRecord, Optional[DiffValidationResult]]]:
+        """Apply one step's patch(es), validating and repairing on mismatch.
 
         The step's files were already snapshotted (via ``version_id``) before
-        this method is called. On a mismatch the files are rolled back to the
-        pre-step snapshot and the patch handler is re-invoked, up to
+        this method is called. On a mismatch every affected file is rolled
+        back to the pre-step snapshot and the handler is re-invoked, up to
         ``max_repair_attempts`` times. A deterministic handler that keeps
         producing the same (mismatched) diff is not retried endlessly.
 
-        Returns the final patch record and its validation result, or
-        ``(None, None)`` when the step could not be applied.
+        Returns every produced ``(patch_record, validation_result)`` pair;
+        a multi-file handler may return several records for one step.
         """
+
         step_files = [f for f in step.files if f]
+        path = step_files[0] if step_files else ""
+
+        def _apply(raw_task: TaskState) -> list[PatchRecord]:
+            return self._as_records(self.patch_handler.apply(raw_task, step))
+
         if not step_files:
             try:
-                patch_record = self.patch_handler.apply(task, step)
+                records = _apply(task)
             except PatchError:
-                return None, None
+                return []
             except Exception as exc:  # pragma: no cover - defensive
                 task.findings.append(
                     InvestigationFinding(
@@ -215,15 +269,14 @@ class CodingEngine:
                         detail=f"handler raised {type(exc).__name__}: {exc}",
                     )
                 )
-                return None, None
-            return patch_record, None
+                return []
+            return [(record, None) for record in records]
 
-        path = step_files[0]
         if version_id is None:
             try:
-                patch_record = self.patch_handler.apply(task, step)
+                records = _apply(task)
             except PatchError:
-                return None, None
+                return []
             except Exception as exc:  # pragma: no cover - defensive
                 task.findings.append(
                     InvestigationFinding(
@@ -232,39 +285,17 @@ class CodingEngine:
                         detail=f"handler raised {type(exc).__name__}: {exc}",
                     )
                 )
-                return None, None
-            target = Path(task.workspace) / path
-            modified = target.read_text(encoding="utf-8") if target.exists() else ""
-            original = ""
-            result = validate_patch(
-                patch_record, original=original, modified=modified, path=path
-            )
-            return patch_record, result
+                return []
+            return self._validate_records(task, records, None, step_files)
 
-        original = ""
-        try:
-            original = read_original_from_snapshot(
-                self.store, version_id, path, project_root=task.workspace
-            )
-        except Exception as exc:  # pragma: no cover - defensive
-            task.findings.append(
-                InvestigationFinding(
-                    file_path=path,
-                    symbol=step.step_id,
-                    detail=f"could not recover original from snapshot: {exc}",
-                )
-            )
-        target = Path(task.workspace) / path
-
-        last_diff: Optional[str] = None
-        patch_record: Optional[PatchRecord] = None
-        result: Optional[DiffValidationResult] = None
+        last_claims: Optional[tuple[str, ...]] = None
+        validated: list[tuple[PatchRecord, Optional[DiffValidationResult]]] = []
 
         for attempt in range(self.max_repair_attempts):
             try:
-                patch_record = self.patch_handler.apply(task, step)
+                records = _apply(task)
             except PatchError:
-                return None, None
+                return []
             except Exception as exc:  # pragma: no cover - defensive
                 task.findings.append(
                     InvestigationFinding(
@@ -273,29 +304,33 @@ class CodingEngine:
                         detail=f"handler raised {type(exc).__name__}: {exc}",
                     )
                 )
-                return None, None
+                return []
 
-            modified = target.read_text(encoding="utf-8") if target.exists() else ""
-            result = validate_patch(
-                patch_record, original=original, modified=modified, path=path
+            validated = self._validate_records(
+                task, records, version_id, step_files
             )
 
-            if result.matched and result.round_trip_ok:
-                return patch_record, result
+            if validated and all(
+                result is None or (result.matched and result.round_trip_ok)
+                for _record, result in validated
+            ):
+                return validated
 
-            # Final attempt: leave the file as last applied and report it.
+            # Final attempt: report the mismatch after rolling back so
+            # a failed validation leaves the workspace untouched.
             if attempt == self.max_repair_attempts - 1:
                 break
 
             # Deterministic handler: retrying won't change the outcome.
-            if patch_record.diff == last_diff:
+            claims = tuple(record.diff for record, _result in validated)
+            if claims == last_claims:
                 break
-            last_diff = patch_record.diff
+            last_claims = claims
 
             # Roll back to the pre-step snapshot and let the handler retry.
             try:
                 self.store.restore_snapshot(
-                    version_id, [path], project_root=task.workspace
+                    version_id, step_files, project_root=task.workspace
                 )
             except Exception as exc:  # pragma: no cover - defensive
                 task.findings.append(
@@ -307,7 +342,26 @@ class CodingEngine:
                 )
                 break
 
-        return patch_record, result
+        # Exhausted the repair budget without a matching validation:
+        # fail closed by restoring every file to the pre-step snapshot.
+        if validated and not all(
+            result is None or (result.matched and result.round_trip_ok)
+            for _record, result in validated
+        ):
+            try:
+                self.store.restore_snapshot(
+                    version_id, step_files, project_root=task.workspace
+                )
+            except Exception as exc:  # pragma: no cover - defensive
+                task.findings.append(
+                    InvestigationFinding(
+                        file_path=path,
+                        symbol=step.step_id,
+                        detail=f"final rollback failed: {exc}",
+                    )
+                )
+
+        return validated
 
     def run(
         self,
@@ -388,8 +442,18 @@ class CodingEngine:
         # -----------------------------------------------------------------
         # Phase 3 — Step execution via PatchHandler
         # -----------------------------------------------------------------
+        # Per-step checkpoints make the task resumable: a completed step
+        # id is persisted as soon as its patches validate, and a later
+        # run (e.g. after a daemon crash) skips it instead of re-applying
+        # its patch to an already-modified file.
         all_validated = True
+        completed_ids = set(getattr(task, "completed_step_ids", []) or [])
         for step in steps:
+            if step.step_id in completed_ids:
+                continue
+
+            step_ok = True
+
             # Non-destructive: snapshot the step's files before any patch
             # is applied, so a hallucinated or destructive change can be
             # rolled back.  Skipped when there are no files to version.
@@ -411,6 +475,7 @@ class CodingEngine:
                         )
                     )
                     version_id = None
+                    step_ok = False
                     all_validated = False
                 if version_id is not None:
                     task._version_ids.append(
@@ -422,11 +487,20 @@ class CodingEngine:
                     )
 
             try:
-                patch_record, result = self._apply_step_with_repair(
+                validated_records = self._apply_step_with_repair(
                     task, step, version_id
                 )
-            except PatchError:
+            except PatchError as exc:
+                task.findings.append(
+                    InvestigationFinding(
+                        file_path=step_files[0] if step_files else "",
+                        symbol=step.step_id,
+                        detail=f"step failed: {exc}",
+                    )
+                )
+                step_ok = False
                 all_validated = False
+                self.state_store.save_task(task)
                 continue
             except Exception as exc:  # pragma: no cover - defensive
                 task.findings.append(
@@ -436,10 +510,16 @@ class CodingEngine:
                         detail=f"step failed: {type(exc).__name__}: {exc}",
                     )
                 )
+                step_ok = False
                 all_validated = False
+                self.state_store.save_task(task)
                 continue
 
-            if patch_record is not None:
+            if not validated_records:
+                step_ok = False
+                all_validated = False
+
+            for patch_record, result in validated_records:
                 # Record the patch in persistent state.
                 self.state_store.save_patch(task.task_id, patch_record)
                 # Also record the patch in the task object.
@@ -448,6 +528,7 @@ class CodingEngine:
                 if result is not None:
                     self.state_store.save_validation(task.task_id, result)
                     if not (result.matched and result.round_trip_ok):
+                        step_ok = False
                         all_validated = False
                     # Accuracy suite: success criteria, citation grounding,
                     # scope containment, AST semantic diff, symbol resolution,
@@ -460,6 +541,7 @@ class CodingEngine:
                         path=patch_record.path,
                     )
                     if not accuracy_report.passed:
+                        step_ok = False
                         all_validated = False
                         for failure in accuracy_report.failures:
                             task.findings.append(
@@ -472,21 +554,31 @@ class CodingEngine:
                                     ),
                                 )
                             )
-                # MC-006: attempt a lightweight syntax check on patched files.
-                for path in step_files:
-                    guard = check_python_syntax(path)
-                    if guard is not None:
-                        # Record the guard error as an investigation finding so it
-                        # surfaces in the task's persistent state and can be
-                        # reported to the user.
-                        task.findings.append(
-                            InvestigationFinding(
-                                file_path=path,
-                                symbol=path,
-                                detail=str(guard),
-                            )
+            # MC-006: lightweight syntax check on patched files, resolved
+            # against the task workspace (not the process cwd).
+            for path in step_files:
+                absolute = Path(path)
+                if not absolute.is_absolute():
+                    absolute = Path(task.workspace) / path
+                guard = check_python_syntax(str(absolute))
+                if guard is not None:
+                    task.findings.append(
+                        InvestigationFinding(
+                            file_path=path,
+                            symbol=path,
+                            detail=str(guard),
                         )
-                        all_validated = False
+                    )
+                    step_ok = False
+                    all_validated = False
+
+            if step_ok and step.step_id not in completed_ids:
+                task.completed_step_ids.append(step.step_id)
+                completed_ids.add(step.step_id)
+
+            # Checkpoint after every step so a restart can resume here.
+            task.updated_at = time.time()
+            self.state_store.save_task(task)
 
         # -----------------------------------------------------------------
         # Phase 4 — Finalize

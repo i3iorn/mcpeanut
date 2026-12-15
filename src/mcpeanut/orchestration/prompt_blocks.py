@@ -49,20 +49,33 @@ def delimited_block(
     return f"<{tag}{attr_text}>\n{body}\n</{tag}>"
 
 
-def tool_catalog_lines(tools: Sequence[ToolDefinition]) -> str:
+def tool_catalog_lines(
+    tools: Sequence[ToolDefinition],
+    *,
+    max_description_chars: int = 160,
+) -> str:
     """Render tools as ``- name: description`` lines for a system
     prompt.
 
     One line per tool with whitespace collapsed: the planner reads
     this as reference data, and a 28-tool JSON array repeated the
     keys ``name``/``description`` 28 times while burying the actual
-    text in punctuation a small model has to parse past.
+    text in punctuation a small model has to parse past. Long MCP
+    descriptions are clipped so small-context models spend their
+    window on the task instead of boilerplate.
     """
 
-    lines = [
-        f"- {tool.name}: {' '.join(str(tool.description).split())}"
-        for tool in tools
-    ]
+    lines = []
+    for tool in tools:
+        description = " ".join(str(tool.description).split())
+        if (
+            max_description_chars > 0
+            and len(description) > max_description_chars
+        ):
+            description = (
+                description[: max_description_chars - 1].rstrip() + "…"
+            )
+        lines.append(f"- {tool.name}: {description}")
     return "\n".join(lines) if lines else "(no tools available)"
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from peanut_logging import get_logger
+from peanut_core.stop import StopRequest, StopRequested
 from peanut_mcp import MCPToolResult
 from peanut_tools import ToolCall, ToolExecutor, serialize_mcp_tool_result
 
@@ -34,11 +35,28 @@ class ToolRunner:
         self,
         response: ProviderMessage,
         conversation: Conversation,
+        *,
+        stop: StopRequest | None = None,
     ) -> None:
         """Execute every tool the model asked for, recording each
-        result against the call that requested it."""
+        result against the call that requested it.
 
-        for raw_tool_call in response.tool_calls:
+        If a stop is requested between tool calls, every remaining
+        call gets an explicit cancelled tool result before StopRequested
+        is raised — leaving an assistant tool_calls message without
+        matching tool results would make the conversation invalid for
+        the next turn.
+        """
+
+        raw_calls = tuple(response.tool_calls)
+
+        for index, raw_tool_call in enumerate(raw_calls):
+            # The first call is already in flight when the model turn
+            # completed; a stop that landed during that model call lets
+            # it finish. Subsequent calls in the same turn are cancelled.
+            if index > 0 and stop is not None and stop.requested:
+                self._cancel_remaining(raw_calls[index:], conversation)
+                raise StopRequested()
 
             tool_call = ToolCall(
                 name=raw_tool_call.name,
@@ -64,6 +82,14 @@ class ToolRunner:
                 serialize_mcp_tool_result(result),
                 tool_call_id=tool_call.id,
                 name=tool_call.name,
+            )
+
+    def _cancel_remaining(self, raw_calls, conversation: Conversation) -> None:
+        for raw_call in raw_calls:
+            conversation.add_tool_result(
+                "Tool call cancelled by the user before execution.",
+                tool_call_id=raw_call.id,
+                name=raw_call.name,
             )
 
     def _execute_tool(self, tool_call: ToolCall) -> MCPToolResult:

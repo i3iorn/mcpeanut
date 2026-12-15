@@ -95,6 +95,12 @@ CREATE TABLE IF NOT EXISTS task_version_ids (
     files TEXT NOT NULL,
     PRIMARY KEY (task_id, step_id)
 );
+
+CREATE TABLE IF NOT EXISTS task_completed_steps (
+    task_id TEXT NOT NULL,
+    step_id TEXT NOT NULL,
+    PRIMARY KEY (task_id, step_id)
+);
 """
 
 
@@ -213,6 +219,7 @@ class TaskStateStore:
                 self._save_patches(task)
                 self._save_findings(task)
                 self._save_version_ids(task)
+                self._save_completed_steps(task)
                 self._conn.commit()
             except Exception:
                 self._conn.rollback()
@@ -251,6 +258,7 @@ class TaskStateStore:
                 self._save_patches(task)
                 self._save_findings(task)
                 self._save_version_ids(task)
+                self._save_completed_steps(task)
                 self._conn.commit()
             except Exception:
                 self._conn.rollback()
@@ -275,6 +283,7 @@ class TaskStateStore:
             patches = self._load_patches(task_id)
             findings = self._load_findings(task_id)
             version_ids = self._load_version_ids(task_id)
+            completed_step_ids = self._load_completed_steps(task_id)
 
             return TaskState(
                 task_id=row[0],
@@ -287,6 +296,7 @@ class TaskStateStore:
                 findings=findings,
                 created_at=row[5],
                 updated_at=row[6],
+                completed_step_ids=completed_step_ids,
                 _version_ids=version_ids,
             )
 
@@ -492,6 +502,14 @@ class TaskStateStore:
             for row in rows
         ]
 
+    def _load_completed_steps(self, task_id: str) -> list[str]:
+        rows = self._conn.execute(
+            "SELECT step_id FROM task_completed_steps"
+            " WHERE task_id = ? ORDER BY rowid",
+            (task_id,),
+        ).fetchall()
+        return [row[0] for row in rows]
+
     # =====================================================
     # Private writers
     # =====================================================
@@ -535,4 +553,16 @@ class TaskStateStore:
                     entry["version_id"],
                     _json_list(entry["files"]),
                 ),
+            )
+
+    def _save_completed_steps(self, task: TaskState) -> None:
+        self._conn.execute(
+            "DELETE FROM task_completed_steps WHERE task_id = ?",
+            (task.task_id,),
+        )
+        for step_id in getattr(task, "completed_step_ids", []):
+            self._conn.execute(
+                "INSERT OR IGNORE INTO task_completed_steps (task_id, step_id)"
+                " VALUES (?, ?)",
+                (task.task_id, step_id),
             )

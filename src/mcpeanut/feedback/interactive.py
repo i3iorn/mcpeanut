@@ -23,6 +23,12 @@ def ask_feedback(
     model: str,
     sink: FileFeedbackSink | None = None,
     spinner: object | None = None,
+    *,
+    run_id: str = "",
+    role: str = "",
+    provider: str = "",
+    outcome: str = "",
+    source: str = "interactive",
 ) -> None:
     """Pause and collect interactive feedback after a model call."""
     if not _is_feedback_enabled():
@@ -57,6 +63,11 @@ def ask_feedback(
             rating=rating,
             timestamp=datetime.datetime.now(),
             model=model,
+            run_id=run_id,
+            role=role,
+            provider=provider,
+            outcome=outcome,
+            source=source,
         )
         sink.submit(record)
         output.success(f"Feedback saved (rating={rating.value}, tags={rating.tags}).")

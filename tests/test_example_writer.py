@@ -108,9 +108,9 @@ def test_the_tool_call_arguments_and_name_are_recorded(tmp_path):
     assert json.loads(function["arguments"]) == {"q": "x"}
 
 
-def test_a_turn_with_no_proposed_call_is_not_recorded(tmp_path):
-    """An empty response is a tool-matcher prompt failure to fix,
-    not useful fine-tuning signal."""
+def test_a_turn_with_no_proposed_call_is_recorded_for_negative_mining(tmp_path):
+    """Every attempt is captured; an empty proposal is a negative
+    example (no_tool_call), not discarded."""
 
     writer = ToolMatcherTrainingWriter(tmp_path / "examples.jsonl")
 
@@ -122,13 +122,16 @@ def test_a_turn_with_no_proposed_call_is_not_recorded(tmp_path):
         attempt=1,
     )
 
-    assert read_lines(tmp_path / "examples.jsonl") == []
+    (example,) = read_lines(tmp_path / "examples.jsonl")
+    assert example["raw_call"] is None
+    assert example["outcome"] == "no_tool_call"
+    assert example["verified_positive"] is False
+    assert example["validation_passed"] is False
 
 
-def test_a_turn_with_no_user_message_is_not_recorded(tmp_path):
-    """Defensive: if messages somehow carries no user turn at all,
-    there is nothing meaningful to record rather than writing a
-    malformed example."""
+def test_a_turn_with_no_user_message_is_recorded_without_prompt(tmp_path):
+    """Defensive: even a malformed turn is recorded for diagnostics,
+    with an empty prompt and a warning rather than silently dropped."""
 
     writer = ToolMatcherTrainingWriter(tmp_path / "examples.jsonl")
 
@@ -142,7 +145,9 @@ def test_a_turn_with_no_user_message_is_not_recorded(tmp_path):
         attempt=1,
     )
 
-    assert read_lines(tmp_path / "examples.jsonl") == []
+    (example,) = read_lines(tmp_path / "examples.jsonl")
+    assert example["prompt"] == ""
+    assert example["raw_call"] == {"name": "search", "arguments": {}}
 
 
 def test_multiple_records_append_as_separate_jsonl_lines(tmp_path):

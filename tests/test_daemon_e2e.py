@@ -139,7 +139,7 @@ def test_daemon_run_task_list_get(tmp_path, no_signal_handlers):
         thread.join(timeout=5.0)
 
 
-def test_daemon_crash_recovery_marks_incomplete_failed(tmp_path, no_signal_handlers):
+def test_daemon_crash_recovery_resumes_incomplete_task(tmp_path, no_signal_handlers):
     workspace = tmp_path / "repo"
     workspace.mkdir()
     (workspace / "app.py").write_text("x = 1\n", encoding="utf-8")
@@ -190,8 +190,9 @@ def test_daemon_crash_recovery_marks_incomplete_failed(tmp_path, no_signal_handl
         daemon1.stop()
         thread1.join(timeout=5.0)
 
-    # Second daemon with the same db: crash recovery should mark the
-    # IN_PROGRESS task FAILED and append a finding.
+    # Second daemon with the same db: crash recovery should re-queue
+    # the IN_PROGRESS task, resume it from its checkpoint, and reach a
+    # terminal state.
     daemon2 = McPeanutDaemon(
         socket_path=socket_path,
         pid_file=pid_file,
@@ -203,14 +204,15 @@ def test_daemon_crash_recovery_marks_incomplete_failed(tmp_path, no_signal_handl
     try:
         _wait_for_daemon(socket_path)
 
+        result = _wait_for_status(socket_path, "task_interrupted")
+        assert result["status"] in ("completed", "failed"), result
         resp = _ipc(socket_path, "task_get", task_id="task_interrupted")
         assert resp.ok, resp.error
         result = resp.result
-        assert result["status"] == "failed", result
-        # A crash-recovery finding was appended.
         findings = result.get("findings", [])
         assert any(
-            "crashed or was restarted" in f.get("detail", "") for f in findings
+            "resuming from saved checkpoint" in f.get("detail", "")
+            for f in findings
         ), findings
     finally:
         daemon2.stop()

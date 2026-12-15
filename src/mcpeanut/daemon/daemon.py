@@ -167,6 +167,7 @@ class McPeanutDaemon:
         self._scheduler = TaskScheduler(
             callback=self._validate_pending_tasks,
             interval=self.validation_interval,
+            jitter=min(5.0, self.validation_interval * 0.1),
         )
         self._scheduler.start()
 
@@ -256,17 +257,19 @@ class McPeanutDaemon:
         )
 
     def _recover_incomplete_tasks(self) -> None:
-        """Mark tasks left CREATED or IN_PROGRESS from a crashed run as FAILED.
+        """Re-queue tasks left CREATED or IN_PROGRESS by a crashed run.
 
-        When the daemon restarts, any task that was never completed
-        (neither COMPLETED nor FAILED) is flagged as interrupted so it
-        doesn't linger in an indeterminate state forever.
+        A task that was mid-flight is reset to PENDING and re-submitted;
+        CodingEngine skips steps already recorded in the task's
+        persisted completed_step_ids checkpoint. (Previously recovery
+        marked every incomplete task FAILED and threw the work away.)
         """
         if self._task_store is None:
             return
 
         task_ids = self._task_store.list_tasks()
         recovered = 0
+        resumed_ids: list[str] = []
         for task_id in task_ids:
             task = self._task_store.load_task(task_id)
             if task is None:
@@ -277,25 +280,36 @@ class McPeanutDaemon:
             ):
                 from mcpeanut.coding.models import InvestigationFinding
 
-                task.status = TaskStatus.FAILED
+                task.status = TaskStatus.PENDING
                 task.updated_at = time.time()
                 task.findings.append(
                     InvestigationFinding(
                         file_path="<daemon>",
                         symbol="daemon",
                         detail=(
-                            "daemon crashed or was restarted before this task "
-                            "completed; marked FAILED on recovery"
+                            "daemon restarted before this task completed; "
+                            "resuming from saved checkpoint"
                         ),
                     )
                 )
                 self._task_store.save_task(task)
                 recovered += 1
+                resumed_ids.append(task_id)
+
+        resumed = 0
+        if resumed_ids and self._task_service is not None:
+            for task_id in resumed_ids:
+                if self._task_service.resume_task(task_id):
+                    resumed += 1
 
         if recovered:
             _logger.warning(
                 "recovered incomplete tasks",
-                extra={"event": "daemon_crash_recovery", "recovered": recovered},
+                extra={
+                    "event": "daemon_crash_recovery",
+                    "recovered": recovered,
+                    "resumed": resumed,
+                },
             )
 
     # ------------------------------------------------------------------

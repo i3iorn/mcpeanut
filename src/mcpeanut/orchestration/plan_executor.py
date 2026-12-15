@@ -432,9 +432,18 @@ class PlanExecutor:
         prompt: str,
         direct_call: ToolCall,
         run_id: str,
+        stop: StopRequest | None = None,
     ) -> OrchestrationResult:
         """Execute a directly-resolved single tool call and synthesize its
         answer without passing through the planner / tool-matcher stages."""
+
+        if stop is not None and stop.requested:
+            return self.stopped_result(
+                plan=None,
+                context=RunContext(),
+                replans_used=0,
+                run_id=run_id,
+            )
 
         result = self.executor.execute(direct_call)
 

@@ -159,3 +159,46 @@ def test_system_role_message_is_rejected():
 
     with pytest.raises(ValueError, match="out of band"):
         conversation.add_message({"role": "system", "content": "nope"})
+
+
+def test_truncation_preserves_tool_call_and_result_pairing():
+    """Dropping old messages must never orphan a tool_call or leave a
+    tool result at the front of the conversation."""
+
+    conversation = Conversation(limits=ConversationLimits(max_messages=4))
+    call = NeutralToolCall(id="call_1", name="search", arguments={})
+
+    conversation.add_user("first")
+    conversation.add_assistant(tool_calls=(call,))
+    conversation.add_tool_result("result-1", tool_call_id="call_1", name="search")
+    conversation.add_user("second")
+    conversation.add_assistant(tool_calls=(call,))
+    conversation.add_tool_result("result-2", tool_call_id="call_1", name="search")
+
+    messages = conversation.messages
+    assert len(messages) == 3
+    assert messages[0]["role"] == "user"
+    assert messages[1]["role"] == "assistant"
+    assert messages[1]["tool_calls"][0].id == "call_1"
+    assert messages[2]["role"] == "tool"
+    assert messages[2]["tool_call_id"] == "call_1"
+
+
+def test_truncation_by_token_budget_drops_whole_exchanges():
+    """A long tool-using turn is trimmed at token boundaries without
+    breaking the remaining exchange."""
+
+    conversation = Conversation(
+        limits=ConversationLimits(max_messages=100, max_tokens=60)
+    )
+    call = NeutralToolCall(id="call_1", name="search", arguments={})
+
+    conversation.add_user("question")
+    conversation.add_assistant(tool_calls=(call,))
+    conversation.add_tool_result("x" * 200, tool_call_id="call_1", name="search")
+    conversation.add_assistant("final short answer")
+
+    messages = conversation.messages
+    assert messages[0]["role"] == "user"
+    if len(messages) > 1:
+        assert messages[1]["role"] != "tool"

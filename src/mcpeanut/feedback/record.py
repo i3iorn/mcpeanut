@@ -45,6 +45,15 @@ class FeedbackRecord:
     timestamp: datetime
     model: str
 
+    # Structured provenance for joining feedback to logs/runs and for
+    # the offline improvement loop. Optional so older records remain
+    # readable.
+    run_id: str = ""
+    role: str = ""
+    provider: str = ""
+    outcome: str = ""
+    source: str = "feedback"
+
     def to_dict(self) -> dict[str, Any]:
         """
         Render this record as a JSON-safe dict.
@@ -60,4 +69,9 @@ class FeedbackRecord:
             "rating": self.rating.to_dict(),
             "timestamp": self.timestamp.isoformat(),
             "model": self.model,
+            "run_id": self.run_id,
+            "role": self.role,
+            "provider": self.provider,
+            "outcome": self.outcome,
+            "source": self.source,
         }

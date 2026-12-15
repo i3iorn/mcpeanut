@@ -16,10 +16,12 @@ from .planner import Planner
 from .plan_executor import PlanExecutor, display_plan, log_run_completed
 from .stages import StageProviders
 from .step_executor import StepExecutor
-from .synthesizer import Synthesizer
+from .synthesizer import Synthesizer, budget_for_context
 from .gatekeeper import Gatekeeper
 from .tool_matcher import ToolMatcher
+from .verifier import Verifier
 from .direct_resolver import resolve_direct  # NEW: single-tool shortcut
+from mcpeanut.improvement.lessons import LessonStore
 
 
 _logger = get_logger("orchestrator")
@@ -83,14 +85,35 @@ class Orchestrator:
             self._stage_providers.client("tool_matcher")
         )
 
-        self.synthesizer = Synthesizer(
-            self._stage_providers.client("synthesizer")
+        synth_context, synth_max_output = self._stage_providers.limits(
+            "synthesizer"
         )
+        synth_context_chars, synth_step_chars = budget_for_context(
+            synth_context, synth_max_output
+        )
+        self.synthesizer = Synthesizer(
+            self._stage_providers.client("synthesizer"),
+            max_context_chars=synth_context_chars,
+            per_step_chars=synth_step_chars,
+        )
+
+        self.verifier: Verifier | None = None
+        if any(
+            role.name == "verifier" and role.enabled
+            for role in config.active_roles()
+        ):
+            self.verifier = Verifier(
+                self._stage_providers.client("verifier")
+            )
 
         self.executor = ToolExecutor(
             mcp=mcp,
             registry=tools,
         )
+
+        self.lessons: LessonStore | None = None
+        if config.lessons_file:
+            self.lessons = LessonStore(config.lessons_file)
 
         self.step_executor = StepExecutor(
             tool_matcher=self.tool_matcher,
@@ -98,12 +121,10 @@ class Orchestrator:
             executor=self.executor,
             config=config,
             training_example_writer=self.training_example_writer,
+            lessons=self.lessons,
         )
 
-        self.gatekeeper = Gatekeeper(
-            config=config,
-            confidence_threshold=0.75,
-        )
+        self.gatekeeper = Gatekeeper(config=config)
 
         self.plan_executor = PlanExecutor(
             planner=self.planner,
@@ -155,7 +176,23 @@ class Orchestrator:
     def synthesizer_client(self, provider) -> None:
         self.synthesizer.provider = provider
 
-    def switch_stage_models(self, provider_name: str, model: str) -> None:
+    @property
+    def verifier_client(self):
+        return self.verifier.provider if self.verifier is not None else None
+
+    @verifier_client.setter
+    def verifier_client(self, provider) -> None:
+        if self.verifier is None:
+            raise RuntimeError("verifier role is not enabled")
+        self.verifier.provider = provider
+
+    def switch_stage_models(
+        self,
+        provider_name: str,
+        model: str,
+        *,
+        preserve_configured_models: bool = False,
+    ) -> None:
         """Rebuild every stage client on ``provider_name``/``model``.
 
         Backs interactive ``/model`` and ``/provider`` switches: the
@@ -174,10 +211,16 @@ class Orchestrator:
 
         self.provider = provider_name
 
-        clients = self._stage_providers.switch(provider_name, model)
+        clients = self._stage_providers.switch(
+            provider_name,
+            model,
+            preserve_configured_models=preserve_configured_models,
+        )
         self.planner.provider = clients["planner"]
         self.tool_matcher.provider = clients["tool_matcher"]
         self.synthesizer.provider = clients["synthesizer"]
+        if self.verifier is not None:
+            self.verifier.provider = clients["verifier"]
 
     # ========================================================
     # Public API
@@ -236,13 +279,55 @@ class Orchestrator:
                         if abort is not None:
                             stop.add_on_stop(abort)
 
-                return self._run_with_context(
-                    prompt=prompt,
-                    session_context=session_context,
-                    run_id=run_id,
-                    logger=logger,
-                    stop=stop,
-                )
+                try:
+                    result = self._run_with_context(
+                        prompt=prompt,
+                        session_context=session_context,
+                        run_id=run_id,
+                        logger=logger,
+                        stop=stop,
+                    )
+                except BaseException as exc:
+                    if self.training_example_writer is not None:
+                        try:
+                            self.training_example_writer.record_run_outcome(
+                                run_id=run_id,
+                                success=False,
+                                error=f"{type(exc).__name__}: {exc}",
+                            )
+                        except Exception:  # pragma: no cover - best effort
+                            _logger.warning(
+                                "Failed to record run outcome.",
+                                exc_info=True,
+                            )
+                    raise
+
+                if self.training_example_writer is not None:
+                    try:
+                        step_results = result.step_results
+                        self.training_example_writer.record_run_outcome(
+                            run_id=run_id,
+                            success=result.success,
+                            stopped=result.stopped,
+                            answer=result.answer,
+                            step_count=(
+                                len(result.plan.steps)
+                                if result.plan is not None
+                                else 0
+                            ),
+                            step_successes=sum(
+                                1 for item in step_results if item.success
+                            ),
+                            step_failures=sum(
+                                1 for item in step_results if not item.success
+                            ),
+                        )
+                    except Exception:  # pragma: no cover - best effort
+                        _logger.warning(
+                            "Failed to record run outcome.", exc_info=True
+                        )
+
+                return result
 
     def _run_with_context(
         self,
@@ -271,9 +356,6 @@ class Orchestrator:
         # =========================================================
         # Direct single-tool resolution (P1 - single-tool shortcut)
         # =========================================================
-        # If the prompt names exactly one available tool and the
-        # tool's required arguments can be derived from the prompt,
-        # skip the LLM planner entirely and execute that one call.
         direct_call = resolve_direct(prompt, self.tools.definitions)
         if direct_call is not None:
             _logger.info(f"Direct tool resolution: {direct_call.name}")
@@ -281,6 +363,7 @@ class Orchestrator:
                 prompt=prompt,
                 direct_call=direct_call,
                 run_id=run_id,
+                stop=stop,
             )
 
         try:
@@ -308,43 +391,77 @@ class Orchestrator:
 
         display_plan(plan)
 
-        # Gatekeeper pre-execution evaluation
-        proceed, plan_conf, plan_reason = self.gatekeeper.evaluate_plan(
-            plan, prompt
-        )
-        if not proceed:
+        # Gatekeeper pre-execution evaluation. A blocked plan spends one
+        # replan from the same shared budget as execution replans; the
+        # revised plan is re-evaluated before it is allowed to run.
+        while True:
+            proceed, plan_conf, plan_reason = self.gatekeeper.evaluate_plan(
+                plan, prompt
+            )
+            if proceed:
+                break
+
             _logger.info(
                 "Gatekeeper blocked execution.",
                 extra={"event": "gatekeeper_blocked", "reason": plan_reason},
             )
-            if self.gatekeeper.trigger_replan_loop(
-                reason=plan_reason, user_request=prompt
-            ):
-                replans_used += 1
-                # Re-plan with user feedback folded into prompt
-                try:
-                    revised = self.planner.replan(
-                        prompt=f"{prompt}\n\nFeedback from gatekeeper: {plan_reason}",
-                        tools=self.tools,
-                        failure_context=plan_reason,
-                        session_context=None,
-                    )
-                    plan = revised
-                    display_plan(plan)
-                except PlanningError:
-                    return OrchestrationResult(
-                        success=False,
-                        answer=f"Gatekeeper blocked and re-plan failed: {plan_reason}",
-                        plan=plan,
-                        run_id=run_id,
-                    )
-            else:
+
+            if replans_used >= self.config.max_replans:
+                log_run_completed(
+                    logger,
+                    success=False,
+                    replans_used=replans_used,
+                    step_count=len(plan.steps),
+                )
                 return OrchestrationResult(
                     success=False,
                     answer=f"Gatekeeper blocked: {plan_reason}",
                     plan=plan,
+                    replans_used=replans_used,
                     run_id=run_id,
                 )
+
+            if not self.gatekeeper.trigger_replan_loop(
+                reason=plan_reason, user_request=prompt
+            ):
+                log_run_completed(
+                    logger,
+                    success=False,
+                    replans_used=replans_used,
+                    step_count=len(plan.steps),
+                )
+                return OrchestrationResult(
+                    success=False,
+                    answer=f"Gatekeeper blocked: {plan_reason}",
+                    plan=plan,
+                    replans_used=replans_used,
+                    run_id=run_id,
+                )
+
+            replans_used += 1
+            generation += 1
+            try:
+                plan = self.planner.replan(
+                    prompt=prompt,
+                    tools=self.tools,
+                    failure_context=plan_reason,
+                    session_context=session_context,
+                )
+            except PlanningError as exc:
+                log_run_completed(
+                    logger,
+                    success=False,
+                    replans_used=replans_used,
+                    step_count=len(plan.steps),
+                )
+                return OrchestrationResult(
+                    success=False,
+                    answer=f"Gatekeeper blocked and re-plan failed: {exc}",
+                    plan=plan,
+                    replans_used=replans_used,
+                    run_id=run_id,
+                )
+            display_plan(plan)
 
         plan, context, replans_used, generation, failure = (
             self.plan_executor.execute_plan_loop(
@@ -362,122 +479,140 @@ class Orchestrator:
         if failure is not None:
             return failure
 
-        output.verbosity(1, "Synthesizing final answer...")
+        # Synthesis + post-execution gate. Each failed answer gate check
+        # consumes one shared replan; the revised answer is re-evaluated
+        # before it can be returned, bounded by max_replans.
+        while True:
+            output.verbosity(1, "Synthesizing final answer...")
 
-        if stop is not None and stop.requested:
-            log_run_completed(
-                logger,
-                success=False,
-                replans_used=replans_used,
-                step_count=len(context.all_results()),
+            if stop is not None and stop.requested:
+                log_run_completed(
+                    logger,
+                    success=False,
+                    replans_used=replans_used,
+                    step_count=len(context.all_results()),
+                )
+                return self.plan_executor.stopped_result(
+                    plan=plan,
+                    context=context,
+                    replans_used=replans_used,
+                    run_id=run_id,
+                )
+
+            answer = self.synthesizer.synthesize(
+                prompt,
+                plan,
+                context,
+                generation=generation,
             )
 
-            return self.plan_executor.stopped_result(
+            result_for_gate = OrchestrationResult(
+                success=True,
+                answer=answer,
                 plan=plan,
-                context=context,
+                step_results=context.all_results(),
                 replans_used=replans_used,
                 run_id=run_id,
             )
+            proceed, ans_conf, ans_reason = self.gatekeeper.evaluate_answer(
+                result_for_gate, prompt
+            )
+            if proceed and self.verifier is not None:
+                verdict = self.verifier.verify(
+                    prompt,
+                    plan,
+                    context,
+                    answer=answer,
+                    generation=generation,
+                )
+                if not verdict.passed:
+                    proceed = False
+                    ans_reason = f"Verifier rejected answer: {verdict.reason}"
+                    _logger.info(
+                        "Verifier rejected final answer.",
+                        extra={
+                            "event": "verifier_rejected",
+                            "reason": verdict.reason,
+                        },
+                    )
+            if proceed:
+                output.verbosity(1, "Run completed successfully.")
+                log_run_completed(
+                    logger,
+                    success=True,
+                    replans_used=replans_used,
+                    step_count=len(plan.steps),
+                )
+                return result_for_gate
 
-        answer = self.synthesizer.synthesize(
-            prompt,
-            plan,
-            context,
-            generation=generation,
-        )
-
-        # Gatekeeper post-execution evaluation
-        result_for_gate = OrchestrationResult(
-            success=True,
-            answer=answer,
-            plan=plan,
-            step_results=context.all_results(),
-            replans_used=replans_used,
-            run_id=run_id,
-        )
-        proceed, ans_conf, ans_reason = self.gatekeeper.evaluate_answer(
-            result_for_gate, prompt
-        )
-        if not proceed:
             _logger.info(
                 "Gatekeeper blocked final answer.",
                 extra={"event": "gatekeeper_blocked_post", "reason": ans_reason},
             )
-            if (
-                replans_used < self.config.max_replans
-                and self.gatekeeper.trigger_replan_loop(
+
+            if replans_used >= self.config.max_replans or not (
+                self.gatekeeper.trigger_replan_loop(
                     reason=ans_reason, user_request=prompt
                 )
             ):
-                replans_used += 1
-                try:
-                    revised_plan = self.planner.replan(
-                        prompt=f"{prompt}\n\nFeedback from gatekeeper: {ans_reason}",
-                        tools=self.tools,
-                        failure_context=ans_reason,
-                        session_context=None,
-                    )
-                    generation += 1
-                    revised_plan, context, replans_used, generation, failure = (
-                        self.plan_executor.execute_plan_loop(
-                            prompt=prompt,
-                            plan=revised_plan,
-                            context=context,
-                            replans_used=replans_used,
-                            generation=generation,
-                            session_context=session_context,
-                            run_id=run_id,
-                            logger=logger,
-                            stop=stop,
-                        )
-                    )
-                    if failure is not None:
-                        return failure
-                    answer = self.synthesizer.synthesize(
-                        prompt,
-                        revised_plan,
-                        context,
-                        generation=generation,
-                    )
-                    result_for_gate = OrchestrationResult(
-                        success=True,
-                        answer=answer,
-                        plan=revised_plan,
-                        step_results=context.all_results(),
-                        replans_used=replans_used,
-                        run_id=run_id,
-                    )
-                    plan = revised_plan
-                except PlanningError:
-                    result_for_gate.success = False
-                    result_for_gate.answer = f"Gatekeeper blocked final answer: {ans_reason}"
-            else:
-                result_for_gate.success = False
-                result_for_gate.answer = f"Gatekeeper blocked final answer: {ans_reason}"
+                failed_result = OrchestrationResult(
+                    success=False,
+                    answer=f"Gatekeeper blocked final answer: {ans_reason}",
+                    plan=plan,
+                    step_results=context.all_results(),
+                    replans_used=replans_used,
+                    run_id=run_id,
+                )
+                log_run_completed(
+                    logger,
+                    success=False,
+                    replans_used=replans_used,
+                    step_count=len(plan.steps),
+                )
+                return failed_result
 
-        output.verbosity(1, "Run completed successfully.")
+            replans_used += 1
+            generation += 1
+            try:
+                revised_plan = self.planner.replan(
+                    prompt=prompt,
+                    tools=self.tools,
+                    failure_context=ans_reason,
+                    session_context=session_context,
+                )
+            except PlanningError as exc:
+                failed_result = OrchestrationResult(
+                    success=False,
+                    answer=(
+                        f"Gatekeeper blocked final answer: {ans_reason} "
+                        f"(re-plan failed: {exc})"
+                    ),
+                    plan=plan,
+                    step_results=context.all_results(),
+                    replans_used=replans_used,
+                    run_id=run_id,
+                )
+                log_run_completed(
+                    logger,
+                    success=False,
+                    replans_used=replans_used,
+                    step_count=len(plan.steps),
+                )
+                return failed_result
 
-        if result_for_gate.success == False:
-            log_run_completed(
-                logger,
-                success=False,
-                replans_used=replans_used,
-                step_count=len(plan.steps),
+            plan = revised_plan
+            plan, context, replans_used, generation, failure = (
+                self.plan_executor.execute_plan_loop(
+                    prompt=prompt,
+                    plan=plan,
+                    context=context,
+                    replans_used=replans_used,
+                    generation=generation,
+                    session_context=session_context,
+                    run_id=run_id,
+                    logger=logger,
+                    stop=stop,
+                )
             )
-            return result_for_gate
-
-        log_run_completed(
-            logger,
-            success=True,
-            replans_used=replans_used,
-            step_count=len(plan.steps),
-        )
-
-        return OrchestrationResult(
-            success=True,
-            answer=answer,
-            plan=plan,
-            step_results=context.all_results(),
-            replans_used=replans_used,
-            run_id=run_id,
-        )
+            if failure is not None:
+                return failure

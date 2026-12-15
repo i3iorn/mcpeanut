@@ -14,7 +14,19 @@ from __future__ import annotations
 from .models import TaskState, PlanStep
 
 
-def build_task_context(task: TaskState, step: PlanStep) -> str:
+def _clip(value: object, limit: int) -> str:
+    text = " ".join(str(value).split())
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 1)].rstrip() + "…"
+
+
+def build_task_context(
+    task: TaskState,
+    step: PlanStep,
+    *,
+    max_chars: int = 6000,
+) -> str:
     """Build a human-readable context string for a single plan step.
 
     The context includes:
@@ -22,40 +34,58 @@ def build_task_context(task: TaskState, step: PlanStep) -> str:
       * prior patches applied to this task
       * investigation findings relevant to the file(s) in `step.files`
       * any prior steps' results (simplified here as "prior")
+
+    Every field is clipped and the total is capped so small local
+    models with tight context windows are not handed an oversized
+    prompt before they even see the step instruction.
     """
+
+    def joined(values) -> str:
+        return ", ".join(str(item) for item in values) if values else "none"
+
     lines = [
         f"Task {task.task_id}:",
-        f"  Request: {task.request}",
+        f"  Request: {_clip(task.request, 600)}",
         f"  Workspace: {task.workspace}",
         f"  Status: {task.status}",
         "",
         "  Requirements:",
-        f"    Desired outcome: {task.requirements.desired_outcome}",
-        f"    Scope: {task.requirements.scope}",
-        f"    Constraints: {', '.join(task.requirements.constraints) if task.requirements.constraints else 'none'}",
-        f"    Acceptance criteria: {', '.join(task.requirements.acceptance_criteria) if task.requirements.acceptance_criteria else 'none'}",
-        f"    Relevant files: {', '.join(task.requirements.relevant_files) if task.requirements.relevant_files else 'none'}",
-        f"    Exclusions: {', '.join(task.requirements.exclusions) if task.requirements.exclusions else 'none'}",
-        f"    Risks: {', '.join(task.requirements.risks) if task.requirements.risks else 'none'}",
+        f"    Desired outcome: {_clip(task.requirements.desired_outcome, 400)}",
+        f"    Scope: {_clip(task.requirements.scope, 200)}",
+        f"    Constraints: {_clip(joined(task.requirements.constraints), 300)}",
+        f"    Acceptance criteria: {_clip(joined(task.requirements.acceptance_criteria), 300)}",
+        f"    Relevant files: {_clip(joined(task.requirements.relevant_files), 300)}",
+        f"    Exclusions: {_clip(joined(task.requirements.exclusions), 200)}",
+        f"    Risks: {_clip(joined(task.requirements.risks), 200)}",
         "",
         "  Current plan steps:",
     ]
 
     for step_data in task.steps:
-        lines.append(f"    Step {step_data.step_id}: {step_data.description}")
+        lines.append(
+            f"    Step {step_data.step_id}: {_clip(step_data.description, 240)}"
+        )
         if step_data.depends_on:
-            lines.append(f"      Depends on: {', '.join(step_data.depends_on)}")
+            lines.append(
+                f"      Depends on: {_clip(joined(step_data.depends_on), 160)}"
+            )
         if step_data.files:
-            lines.append(f"      Files: {', '.join(step_data.files)}")
+            lines.append(
+                f"      Files: {_clip(joined(step_data.files), 240)}"
+            )
         if step_data.success_criteria:
-            lines.append(f"      Success criteria: {', '.join(step_data.success_criteria)}")
+            lines.append(
+                "      Success criteria: "
+                f"{_clip(joined(step_data.success_criteria), 240)}"
+            )
 
     # Prior patches
     if task.patches:
         lines.append("  Patches applied:")
         for p in task.patches[:5]:  # cap at 5 recent
             lines.append(
-                f"    - {p.patch_id} ({p.path}) on step {p.step_id}: {p.diff[:60]!r}"
+                f"    - {p.patch_id} ({p.path}) on step {p.step_id}: "
+                f"{_clip(p.diff, 160)!r}"
             )
 
     # Findings
@@ -63,7 +93,14 @@ def build_task_context(task: TaskState, step: PlanStep) -> str:
         lines.append("  Findings:")
         for f in task.findings[:5]:
             lines.append(
-                f"    - {f.file_path} [{f.symbol}]: {f.detail[:60]!r}"
+                f"    - {f.file_path} [{f.symbol}]: "
+                f"{_clip(f.detail, 240)!r}"
             )
 
-    return "\n".join(lines)
+    rendered = "\n".join(lines)
+    if max_chars > 0 and len(rendered) > max_chars:
+        rendered = (
+            rendered[: max(0, max_chars - 40)].rstrip()
+            + "\n... [context truncated]"
+        )
+    return rendered

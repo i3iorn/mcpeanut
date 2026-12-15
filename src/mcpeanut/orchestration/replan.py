@@ -58,4 +58,27 @@ def build_replan_context(
     else:
         lines.append("  (no attempts were recorded)")
 
+    # Sibling steps that failed in the same parallel round are recorded
+    # in the context too; report them so the replan sees the whole batch,
+    # not only the first failure that tripped the circuit breaker.
+    other_failures = [
+        result
+        for result in context.all_results()
+        if not result.success and result.step.step_id != exc.step.step_id
+    ]
+    if other_failures:
+        lines.append("")
+        lines.append("Other steps that failed in the same round:")
+        for result in other_failures:
+            errors = [
+                attempt.error
+                for attempt in result.attempts
+                if attempt.error
+            ]
+            detail = "; ".join(errors[-2:]) if errors else "unknown error"
+            lines.append(
+                f"  Step '{result.step.step_id}' "
+                f"({result.step.description!r}): {detail}"
+            )
+
     return "\n".join(lines)

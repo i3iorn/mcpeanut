@@ -84,3 +84,77 @@ def test_direct_resolver_ignores_multiprompt_and_substring_mentions():
     assert resolve_direct("do old and flaky things", tools) is None
     call = resolve_direct("fetch", tools)
     assert call is not None and call.name == "fetch"
+
+
+def test_syntax_check_resolves_files_against_task_workspace(tmp_path):
+    """A python file in a workspace that differs from process cwd must
+    still be syntax-checked after patching (previously it silently passed
+    because the relative path did not exist from cwd)."""
+
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    target = workspace / "app.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+
+    state_store = TaskStateStore(tmp_path / "coding.db")
+    version_store = VersionStore(tmp_path / ".versions")
+
+    class BrokenSyntaxHandler:
+        def apply(self, task_state, step):
+            target.write_text("def broken(:\n", encoding="utf-8")
+            return PatchRecord(
+                patch_id="p1",
+                path="app.py",
+                diff=compute_unified_diff("x = 1\n", "def broken(:\n", path="app.py"),
+                step_id=step.step_id,
+                applied_at=1.0,
+            )
+
+    try:
+        engine = CodingEngine(
+            state_store=state_store,
+            patch_handler=BrokenSyntaxHandler(),
+            store=version_store,
+            max_repair_attempts=1,
+        )
+        task = engine.start_task("Fix app.py", workspace=str(workspace))
+        result = engine.run(task.task_id)
+
+        assert result.status == TaskStatus.FAILED
+        assert any("invalid syntax" in finding.detail for finding in result.findings)
+    finally:
+        state_store.close()
+
+
+def test_coding_engine_resumes_from_completed_step_checkpoint(tmp_path):
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    (workspace / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    state_store = TaskStateStore(tmp_path / "coding.db")
+    version_store = VersionStore(tmp_path / ".versions")
+
+    calls = []
+
+    class NeverCalledHandler:
+        def apply(self, task_state, step):
+            calls.append(step.step_id)
+            raise AssertionError("completed step must not re-run")
+
+    try:
+        engine = CodingEngine(
+            state_store=state_store,
+            patch_handler=NeverCalledHandler(),
+            store=version_store,
+        )
+        task = engine.start_task("Fix app.py", workspace=str(workspace))
+        task.completed_step_ids.append("step_1")
+        state_store.save_task(task)
+
+        result = engine.run(task.task_id)
+
+        assert calls == []
+        assert result.status == TaskStatus.COMPLETED
+        assert result.completed_step_ids == ["step_1"]
+    finally:
+        state_store.close()

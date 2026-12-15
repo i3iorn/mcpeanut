@@ -1,5 +1,0 @@
-name: planner
-agent: planner
-model: ""
-context_length: 32768
-max_output_tokens: 1024

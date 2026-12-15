@@ -125,6 +125,62 @@ class EvalReport:
         }
 
 
+def check_eval_gates(
+    report: EvalReport,
+    *,
+    min_tool_accuracy: float | None = None,
+    min_exact_match: float | None = None,
+    baseline: dict[str, Any] | None = None,
+    baseline_max_drop: float = 0.0,
+) -> list[str]:
+    """Return human-readable gate failures for an evaluation report.
+
+    Empty list means the report passed every configured threshold and
+    does not regress beyond ``baseline_max_drop`` versus ``baseline``
+    (a prior ``--json`` report). This is what makes eval usable as a
+    promotion gate for prompt/config/model changes.
+    """
+
+    failures: list[str] = []
+
+    if min_tool_accuracy is not None and report.tool_accuracy < min_tool_accuracy:
+        failures.append(
+            f"tool accuracy {report.tool_accuracy:.4f} is below minimum "
+            f"{min_tool_accuracy:.4f}"
+        )
+
+    if (
+        min_exact_match is not None
+        and report.exact_match_accuracy < min_exact_match
+    ):
+        failures.append(
+            f"exact-match accuracy {report.exact_match_accuracy:.4f} is "
+            f"below minimum {min_exact_match:.4f}"
+        )
+
+    if baseline is not None:
+        for metric, current in (
+            ("tool_accuracy", report.tool_accuracy),
+            ("exact_match_accuracy", report.exact_match_accuracy),
+        ):
+            if metric not in baseline:
+                continue
+            try:
+                previous = float(baseline[metric])
+            except (TypeError, ValueError):
+                failures.append(
+                    f"baseline field {metric!r} is not numeric"
+                )
+                continue
+            if current + baseline_max_drop + 1e-12 < previous:
+                failures.append(
+                    f"{metric} regressed from {previous:.4f} to "
+                    f"{current:.4f} (allowed drop {baseline_max_drop:.4f})"
+                )
+
+    return failures
+
+
 def run_eval(
     provider: ProviderClient,
     cases: Sequence[EvalCase],

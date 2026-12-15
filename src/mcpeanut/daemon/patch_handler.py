@@ -2,8 +2,12 @@
 
 ``McPeanutPatchHandler`` implements the :class:`PatchHandler` protocol
 by running a real agent loop (model -> tool calls -> MCP execution ->
-repeat) for each plan step, then computing the unified diff between the
-pre-step snapshot and the file state the agent produced on disk.
+repeat) for each plan step, then returning the unified diff(s) the
+model *claims* it produced.  The model is required to end its turn
+with a JSON object describing the patches; the engine independently
+validates that claim against the pre-step snapshot and the files on
+disk.  (Deriving the claim from the post-run disk state made the diff
+validation tautological — it always matched itself.)
 
 The handler is wired into :class:`CodingEngine` in place of
 ``NullPatchHandler`` when the daemon has access to an LLM provider and
@@ -13,23 +17,36 @@ to ``NullPatchHandler`` (plan-only mode).
 
 from __future__ import annotations
 
-import difflib
 import time
-from pathlib import Path
+import uuid
 from typing import Optional
 
 from mcpeanut.agent import Agent, AgentConfig
 from mcpeanut.coding import PatchRecord, PatchError
 from mcpeanut.coding.context import build_task_context
 from mcpeanut.coding.models import PlanStep, TaskState
+from mcpeanut.orchestration.json_parsing import (
+    JSONExtractionError,
+    extract_json_value,
+)
 from peanut_logging import get_logger
 from peanut_providers import ProviderClient, ModelSettings, create_provider
 from peanut_core.runtime_context import runtime_context
 from peanut_tools import ToolExecutor
-from mcpeanut.validation.diff_validator import read_original_from_snapshot
 from mcpeanut.versioning import VersionStore
 
 _logger = get_logger("daemon.patch_handler")
+
+_CLAIM_INSTRUCTIONS = (
+    "When the step is complete, reply with ONLY a JSON object of this "
+    "exact shape, no prose and no markdown code fences:\n"
+    '{"patches": [{"path": "<relative file path>", '
+    '"diff": "<unified diff from the pre-step content to the final content>"}]}\n'
+    "Example: {\"patches\": [{\"path\": \"app.py\", \"diff\": "
+    "\"--- a/app.py\\n+++ b/app.py\\n@@ -1 +1 @@\\n-x = 1\\n+x = 2\"}]}\n"
+    "Each diff must be a standard unified diff with ---/+++ and @@ "
+    "headers. List every file from 'Files to modify' that you changed."
+)
 
 
 class McPeanutPatchHandler:
@@ -41,11 +58,11 @@ class McPeanutPatchHandler:
       2. Run the agent loop: the model proposes MCP tool calls, the
          :class:`ToolExecutor` executes them against MCP server(s),
          results are fed back to the model, until the model produces
-         a final text answer.
-      3. Compute a unified diff between the pre-step snapshot (taken by
-         :class:`CodingEngine` before this step) and the file state on
-         disk after the agent ran.
-      4. Return a :class:`PatchRecord` carrying that claimed diff.
+         a final answer containing its declared patch claim.
+      3. Parse the claimed unified diffs and return one
+         :class:`PatchRecord` per step file (multi-file aware).
+      4. The engine validates the claim against snapshot + disk; a
+         mismatch rolls the workspace back and retries.
     """
 
     def __init__(
@@ -65,14 +82,17 @@ class McPeanutPatchHandler:
     # PatchHandler protocol
     # ------------------------------------------------------------------
 
-    def apply(self, task_state: TaskState, step: PlanStep) -> PatchRecord:
+    def apply(
+        self, task_state: TaskState, step: PlanStep
+    ) -> list[PatchRecord]:
         """Execute one plan step through the agent loop.
 
-        Returns a :class:`PatchRecord` whose ``diff`` is the unified diff
-        between the pre-step snapshot and the file state on disk after
-        the agent finished.  Raises :class:`PatchError` if the step has
-        no files to modify or the agent cannot produce a result.
+        Returns one :class:`PatchRecord` per declared file, carrying the
+        model's claimed diff. Raises :class:`PatchError` if the step has
+        no files, the agent loop fails, or the final answer has no
+        parseable patch claim.
         """
+
         step_files = [f for f in (step.files or []) if f]
         if not step_files:
             raise PatchError(
@@ -87,8 +107,8 @@ class McPeanutPatchHandler:
             f"Success criteria: "
             f"{', '.join(step.success_criteria) if step.success_criteria else 'none'}\n"
             "Use the available MCP tools to read, edit, and write files "
-            "as needed. When the step is complete, provide a short "
-            "summary of what changed."
+            "as needed. "
+            + _CLAIM_INSTRUCTIONS
         )
 
         agent = Agent(
@@ -103,93 +123,114 @@ class McPeanutPatchHandler:
         agent.conversation.add_context({"step_context": context})
         agent.conversation.add_context(runtime_context())
 
-        agent.run(step_prompt)
+        try:
+            answer = agent.run(step_prompt)
+        except Exception as exc:
+            raise PatchError(
+                step.step_id, f"agent loop failed: {exc}"
+            ) from exc
 
-        # ------------------------------------------------------------------
-        # Compute the claimed diff per modified file: original (from the
-        # pre-step snapshot taken by CodingEngine) -> modified (on disk).
-        # ------------------------------------------------------------------
-        version_id = self._current_version_id(task_state, step.step_id)
+        try:
+            claims = self._parse_claims(answer)
+        except PatchError as exc:
+            raise PatchError(step.step_id, exc.reason) from exc
+
         records: list[PatchRecord] = []
-
-        for path in step_files:
-            original = self._original_content(version_id, path, task_state.workspace)
-            target = Path(task_state.workspace) / path
-            modified = (
-                target.read_text(encoding="utf-8") if target.exists() else ""
-            )
-            diff = self._unified_diff(original, modified, path)
-
+        for index, path in enumerate(step_files):
+            claim = self._lookup_claim(claims, path)
+            if not claim or not claim.strip():
+                # Fail closed: without a declared change claim the engine
+                # cannot distinguish a verified patch from an accidental
+                # edit, so the validation step will reject this record.
+                claim = f"(no diff claimed for {path})"
             records.append(
                 PatchRecord(
-                    patch_id=f"patch_{task_state.task_id}_{step.step_id}",
+                    patch_id=(
+                        f"patch_{task_state.task_id}_{step.step_id}_"
+                        f"{index}_{uuid.uuid4().hex[:6]}"
+                    ),
                     path=path,
-                    diff=diff,
+                    diff=claim,
                     step_id=step.step_id,
                     applied_at=time.time(),
                 )
             )
 
-        # Return the first record (engine handles single-file steps);
-        # multi-file steps produce one record per file but the engine
-        # only consumes the first return value.  Subsequent records are
-        # persisted by the caller if needed.
-        return records[0]
+        return records
 
     # ------------------------------------------------------------------
-    # Helpers
+    # Claim parsing
     # ------------------------------------------------------------------
 
-    def _current_version_id(
-        self, task_state: TaskState, step_id: str
-    ) -> Optional[str]:
-        """Return the version_id recorded for this step, if any."""
-        for entry in reversed(getattr(task_state, "_version_ids", []) or []):
-            if entry.get("step_id") == step_id:
-                return entry.get("version_id")
-        return None
+    @classmethod
+    def _parse_claims(cls, answer: str) -> dict[str, str]:
+        text = (answer or "").strip()
+        if not text:
+            raise PatchError(
+                "unknown", "agent returned an empty answer with no patch claim"
+            )
 
-    def _original_content(
-        self,
-        version_id: Optional[str],
-        path: str,
-        workspace: str,
-    ) -> str:
-        """Recover the pre-step file content from the version snapshot."""
-        if not version_id:
-            return ""
         try:
-            return read_original_from_snapshot(
-                self.version_store,
-                version_id,
-                path,
-                project_root=workspace,
+            parsed = extract_json_value(text)
+        except JSONExtractionError as exc:
+            raise PatchError("unknown", str(exc)) from exc
+
+        if isinstance(parsed, list):
+            raw_patches = parsed
+        elif isinstance(parsed, dict):
+            if isinstance(parsed.get("patches"), list):
+                raw_patches = parsed["patches"]
+            elif isinstance(parsed.get("patch"), dict):
+                raw_patches = [parsed["patch"]]
+            elif "path" in parsed and "diff" in parsed:
+                raw_patches = [parsed]
+            else:
+                # Also accept a simple mapping of {path: diff}.
+                raw_patches = [
+                    {"path": path, "diff": diff}
+                    for path, diff in parsed.items()
+                    if isinstance(path, str) and isinstance(diff, str)
+                ]
+                if not raw_patches:
+                    raise PatchError(
+                        "unknown",
+                        "patch claim JSON has no 'patches' list",
+                    )
+        else:
+            raise PatchError(
+                "unknown",
+                "patch claim JSON must be an object or list",
             )
-        except Exception as exc:  # pragma: no cover - defensive
-            _logger.debug(
-                "could not read original from snapshot",
-                extra={
-                    "event": "snapshot_read_error",
-                    "path": path,
-                    "error": str(exc),
-                },
-            )
-            return ""
+
+        claims: dict[str, str] = {}
+        for entry in raw_patches:
+            if not isinstance(entry, dict):
+                continue
+            path = entry.get("path")
+            diff = entry.get("diff")
+            if isinstance(path, str) and path.strip() and isinstance(diff, str):
+                claims[cls._normalize_path(path)] = diff
+
+        if not claims:
+            raise PatchError("unknown", "patch claim listed no valid patches")
+        return claims
 
     @staticmethod
-    def _unified_diff(original: str, modified: str, path: str) -> str:
-        """Produce a unified diff string from original -> modified."""
-        if original == modified:
-            return ""
-        orig_lines = original.splitlines(keepends=True)
-        mod_lines = modified.splitlines(keepends=True)
-        diff = difflib.unified_diff(
-            orig_lines,
-            mod_lines,
-            fromfile=f"a/{path}",
-            tofile=f"b/{path}",
-        )
-        return "".join(diff)
+    def _normalize_path(path: str) -> str:
+        normalized = path.strip().replace("\\", "/")
+        if normalized.startswith("./"):
+            normalized = normalized[2:]
+        return normalized
+
+    @classmethod
+    def _lookup_claim(cls, claims: dict[str, str], path: str) -> Optional[str]:
+        normalized = cls._normalize_path(path)
+        if normalized in claims:
+            return claims[normalized]
+        for key, diff in claims.items():
+            if key.endswith(normalized) or normalized.endswith(key):
+                return diff
+        return None
 
 
 def build_patch_handler(

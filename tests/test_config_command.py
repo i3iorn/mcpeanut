@@ -19,12 +19,12 @@ def test_set_and_get_a_valid_option(tmp_path, capsys):
     exit_code = run_config_command(["set", "servers-file", str(servers_file)])
 
     assert exit_code == 0
-    assert "Set 'servers-file'" in capsys.readouterr().out
+    assert "Set 'servers-file'" in capsys.readouterr().err
 
     exit_code = run_config_command(["get", "servers-file"])
 
     assert exit_code == 0
-    assert str(servers_file) in capsys.readouterr().out
+    assert str(servers_file) in capsys.readouterr().err
 
 
 def test_get_an_unset_option_reports_it_and_returns_nonzero(capsys):
@@ -32,7 +32,7 @@ def test_get_an_unset_option_reports_it_and_returns_nonzero(capsys):
     exit_code = run_config_command(["get", "servers-file"])
 
     assert exit_code == 1
-    assert "is not set" in capsys.readouterr().out
+    assert "is not set" in capsys.readouterr().err
 
 
 def test_set_with_an_invalid_path_exits_nonzero_via_parser_error(tmp_path):
@@ -56,7 +56,7 @@ def test_unset_a_set_option(tmp_path, capsys):
     exit_code = run_config_command(["unset", "servers-file"])
 
     assert exit_code == 0
-    assert "Removed 'servers-file'" in capsys.readouterr().out
+    assert "Removed 'servers-file'" in capsys.readouterr().err
     assert user_config.get_user_setting("servers-file") is None
 
 
@@ -65,7 +65,7 @@ def test_unset_an_option_that_was_never_set(capsys):
     exit_code = run_config_command(["unset", "servers-file"])
 
     assert exit_code == 0
-    assert "was not set" in capsys.readouterr().out
+    assert "was not set" in capsys.readouterr().err
 
 
 def test_list_shows_every_known_option(capsys):
@@ -73,7 +73,7 @@ def test_list_shows_every_known_option(capsys):
     exit_code = run_config_command(["list"])
 
     assert exit_code == 0
-    assert "servers-file" in capsys.readouterr().out
+    assert "servers-file" in capsys.readouterr().err
 
 
 def test_an_unknown_key_is_rejected_by_argparse_choices():

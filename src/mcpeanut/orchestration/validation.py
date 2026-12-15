@@ -138,3 +138,198 @@ def validate_arguments(
             )
 
     return errors
+
+
+_BOOLEAN_TRUE = {"true", "yes", "y", "on", "1"}
+_BOOLEAN_FALSE = {"false", "no", "n", "off", "0"}
+_NULL_WORDS = {"null", "none", "nil"}
+
+
+def _schema_types(field_schema: dict[str, Any]) -> list[str]:
+    expected = field_schema.get("type")
+    if isinstance(expected, list):
+        return [str(item) for item in expected if isinstance(item, str)]
+    if isinstance(expected, str):
+        return [expected]
+    return []
+
+
+def coerce_arguments(
+    schema: dict[str, Any],
+    arguments: Any,
+    *,
+    _path: str = "",
+    _depth: int = 0,
+) -> tuple[Any, list[str]]:
+    """Normalize common small-model type drift against a JSON Schema.
+
+    Small local models frequently emit numbers/bools as strings
+    ("20", "true"), null as "null", or objects/arrays as JSON-encoded
+    strings. Coercing those before validation avoids burning a retry
+    on a semantically-correct call. Returns ``(normalized, coercions)``
+    where coercions are short human-readable field descriptions for
+    logging.
+    """
+
+    if _depth > 4 or not isinstance(schema, dict):
+        return arguments, []
+
+    if not isinstance(arguments, dict):
+        return arguments, []
+
+    properties = schema.get("properties", {})
+    if not isinstance(properties, dict):
+        return arguments, []
+
+    normalized: dict[str, Any] = dict(arguments)
+    coercions: list[str] = []
+
+    for field_name, value in arguments.items():
+        field_schema = properties.get(field_name)
+        if not isinstance(field_schema, dict):
+            continue
+        new_value, changes = _coerce_value(
+            value,
+            field_schema,
+            path=f"{_path}{field_name}",
+            depth=_depth,
+        )
+        if new_value is not value or changes:
+            normalized[field_name] = new_value
+            coercions.extend(changes)
+
+    return normalized, coercions
+
+
+def _coerce_value(
+    value: Any,
+    field_schema: dict[str, Any],
+    *,
+    path: str,
+    depth: int,
+) -> tuple[Any, list[str]]:
+    types = _schema_types(field_schema)
+    if not types:
+        return value, []
+
+    if value is None:
+        return None, []
+
+    # Nullable / union types with null.
+    if isinstance(value, str) and value.strip().lower() in _NULL_WORDS:
+        if "null" in types or field_schema.get("nullable"):
+            return None, [f"{path}: string -> null"]
+
+    for expected_type in types:
+        if expected_type == "null":
+            continue
+
+        # Nested object/array coercion.
+        if expected_type == "object" and isinstance(value, dict):
+            if isinstance(field_schema.get("properties"), dict):
+                nested, changes = coerce_arguments(
+                    field_schema, value, _path=f"{path}.", _depth=depth + 1
+                )
+                return nested, changes
+            return value, []
+        if expected_type == "array" and isinstance(value, list):
+            item_schema = field_schema.get("items")
+            if isinstance(item_schema, dict):
+                new_items: list[Any] = []
+                changes: list[str] = []
+                for index, item in enumerate(value):
+                    new_item, item_changes = _coerce_value(
+                        item,
+                        item_schema,
+                        path=f"{path}[{index}]",
+                        depth=depth + 1,
+                    )
+                    new_items.append(new_item)
+                    changes.extend(item_changes)
+                return new_items, changes
+            return value, []
+
+        if expected_type == "string":
+            if isinstance(value, bool):
+                return ("true" if value else "false"), [f"{path}: bool -> string"]
+            if isinstance(value, (int, float)):
+                return str(value), [f"{path}: number -> string"]
+            return value, []
+
+        if expected_type == "integer" and not isinstance(value, bool):
+            if isinstance(value, int):
+                return value, []
+            if isinstance(value, float) and value.is_integer():
+                return int(value), [f"{path}: float -> integer"]
+            if isinstance(value, str):
+                stripped = value.strip()
+                try:
+                    as_float = float(stripped)
+                except ValueError:
+                    return value, []
+                if as_float.is_integer():
+                    return int(as_float), [f"{path}: string -> integer"]
+            return value, []
+
+        if expected_type == "number" and not isinstance(value, bool):
+            if isinstance(value, (int, float)):
+                return value, []
+            if isinstance(value, str):
+                stripped = value.strip()
+                try:
+                    as_float = float(stripped)
+                except ValueError:
+                    return value, []
+                if as_float.is_integer() and "." not in stripped and "e" not in stripped.lower():
+                    return int(as_float), [f"{path}: string -> number"]
+                return as_float, [f"{path}: string -> number"]
+            return value, []
+
+        if expected_type == "boolean" and not isinstance(value, bool):
+            if isinstance(value, int) and value in (0, 1):
+                return bool(value), [f"{path}: integer -> boolean"]
+            if isinstance(value, str):
+                lowered = value.strip().lower()
+                if lowered in _BOOLEAN_TRUE:
+                    return True, [f"{path}: string -> boolean"]
+                if lowered in _BOOLEAN_FALSE:
+                    return False, [f"{path}: string -> boolean"]
+            return value, []
+
+        if expected_type in ("object", "array") and isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return value, []
+            try:
+                import json as _json
+
+                parsed = _json.loads(stripped)
+            except (ValueError, TypeError):
+                return value, []
+            if expected_type == "object" and isinstance(parsed, dict):
+                # Re-run nested coercion on the decoded object.
+                if isinstance(field_schema.get("properties"), dict):
+                    nested, changes = coerce_arguments(
+                        field_schema, parsed, _path=f"{path}.", _depth=depth + 1
+                    )
+                    return nested, [f"{path}: string -> object"] + changes
+                return parsed, [f"{path}: string -> object"]
+            if expected_type == "array" and isinstance(parsed, list):
+                item_schema = field_schema.get("items")
+                if isinstance(item_schema, dict):
+                    new_items = []
+                    changes = [f"{path}: string -> array"]
+                    for index, item in enumerate(parsed):
+                        new_item, item_changes = _coerce_value(
+                            item,
+                            item_schema,
+                            path=f"{path}[{index}]",
+                            depth=depth + 1,
+                        )
+                        new_items.append(new_item)
+                        changes.extend(item_changes)
+                    return new_items, changes
+                return parsed, [f"{path}: string -> array"]
+            return value, []
+
+    return value, []

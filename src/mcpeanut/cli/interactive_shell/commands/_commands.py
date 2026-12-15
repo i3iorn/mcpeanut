@@ -152,6 +152,11 @@ def feedback_fn(command_input: CommandInput) -> CommandResult:
         timestamp=datetime.datetime.now(),
         model=command_input.provider.model,
         rating=rating,
+        run_id=command_input.run_id,
+        role=command_input.role,
+        provider=command_input.provider_name,
+        outcome=command_input.outcome,
+        source="slash_feedback",
     )
 
     command_input.feedback_sink.submit(record)

@@ -107,8 +107,8 @@ def build_services(
     task_store = TaskStateStore(db_path)
     version_store = VersionStore(versions_dir)
     accuracy_suite = AccuracySuite(
-        enable_regression=False,
-        enable_consistency=False,
+        enable_regression=True,
+        enable_consistency=True,
     )
 
     # MCP servers + tool registry + tool executor

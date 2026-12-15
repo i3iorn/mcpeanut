@@ -89,6 +89,37 @@ class TaskService:
             "finding_count": 0,
         }
 
+    def resume_task(self, task_id: str) -> bool:
+        """Re-submit a non-terminal persisted task to the worker pool.
+
+        Used by daemon startup recovery: the task resumes from its
+        persisted step checkpoint instead of being discarded as FAILED.
+        Returns False when the task is missing, terminal, or already
+        has an in-flight future.
+        """
+
+        with self._futures_lock:
+            if task_id in self._task_futures:
+                return False
+
+        task = self._task_store.load_task(task_id)
+        if task is None or task.status in (
+            TaskStatus.COMPLETED,
+            TaskStatus.FAILED,
+        ):
+            return False
+
+        future = self._executor.submit(
+            self._run_task_async, task_id, task.request, task.workspace
+        )
+        with self._futures_lock:
+            self._task_futures[task_id] = future
+        _logger.info(
+            "task resumed",
+            extra={"event": "task_resumed", "task_id": task_id},
+        )
+        return True
+
     def _run_task_async(self, task_id: str, prompt: str, workspace: str) -> None:
         """Worker: run engine.run(task_id) in the pool and track completion."""
         try:

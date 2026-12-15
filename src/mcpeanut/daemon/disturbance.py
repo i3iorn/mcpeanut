@@ -89,11 +89,15 @@ class DisturbanceService:
         alerter: AlerterLike,
         *,
         validate_fn: Callable[..., Sequence[DiffValidationResult]] = validate_task,
+        max_sweep_attempts: int = 3,
     ) -> None:
         self._task_store = task_store
         self._version_store = version_store
         self._alerter = alerter
         self._validate = validate_fn
+        self._max_sweep_attempts = max(1, max_sweep_attempts)
+        self._sweep_counts: dict[str, int] = {}
+        self._sweep_exhausted: set[str] = set()
 
     # --------------------------------------------------------------
     # Watcher entry point
@@ -132,6 +136,11 @@ class DisturbanceService:
 
         A task is eligible when its status is in ``_SWEEP_STATUSES``
         and it has not been updated within *older_than_seconds*.
+        Repeated sweeps are bounded per task: after
+        ``max_sweep_attempts`` failing re-validations the task is
+        escalated once and skipped on later sweeps instead of
+        re-alerting forever.
+
         Returns the reports produced (for observability/tests).
         """
         cutoff = (time.time() if now is None else now) - older_than_seconds
@@ -144,7 +153,29 @@ class DisturbanceService:
                 continue
             if task.updated_at >= cutoff:
                 continue
-            reports.append(self.revalidate_task(task))
+            if task_id in self._sweep_exhausted:
+                continue
+
+            report = self.revalidate_task(task)
+            reports.append(report)
+
+            if report.all_matched:
+                self._sweep_counts.pop(task_id, None)
+                continue
+
+            self._sweep_counts[task_id] = (
+                self._sweep_counts.get(task_id, 0) + 1
+            )
+            if self._sweep_counts[task_id] >= self._max_sweep_attempts:
+                self._sweep_exhausted.add(task_id)
+                _logger.warning(
+                    "sweep budget exhausted for task; escalating",
+                    extra={
+                        "event": "sweep_budget_exhausted",
+                        "task_id": task_id,
+                        "attempts": self._sweep_counts[task_id],
+                    },
+                )
         return reports
 
     # --------------------------------------------------------------

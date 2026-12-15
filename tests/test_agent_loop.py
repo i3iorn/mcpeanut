@@ -331,3 +331,53 @@ def test_a_transient_tool_failure_does_not_permanently_block_a_later_retry():
     # server again, not be refused from the first run's failure
     # memory.
     assert mcp.call_count == 2
+
+
+def test_iteration_limit_forces_a_tool_free_final_answer():
+    """When the loop exhausts iterations mid-tool-work, it should ask
+    for a tool-free final answer and report a structured stop reason."""
+
+    call = NeutralToolCall(id="call_0_abc", name="search", arguments={})
+    agent, provider, _ = build_agent(
+        [
+            FakeMessage(tool_calls=(call,)),
+            FakeMessage(tool_calls=(call,)),
+            FakeMessage(content="summary of work"),
+        ],
+        max_iterations=2,
+    )
+
+    result = agent.run_result("go")
+
+    assert result.stop_reason == "iteration_limit"
+    assert result.content == "summary of work"
+    # The wrap-up request offered no tools.
+    assert provider.calls[-1].tools == ()
+
+
+def test_repeated_empty_replies_do_not_stack_nudges():
+    agent, provider, _ = build_agent(
+        [
+            FakeMessage(content=""),
+            FakeMessage(content=""),
+            FakeMessage(content="done"),
+        ],
+        max_iterations=3,
+    )
+
+    assert agent.run("go") == "done"
+    nudges = [
+        message
+        for message in provider.calls[-1].messages
+        if message["role"] == "user"
+        and "provide a response" in message["content"]
+    ]
+    assert len(nudges) == 1
+
+
+def test_result_stop_reason_for_normal_and_empty_runs():
+    agent, _, _ = build_agent([FakeMessage(content="hello")])
+    assert agent.run_result("go").stop_reason == "answer"
+
+    agent, _, _ = build_agent([FakeMessage(content="")], max_iterations=1)
+    assert agent.run_result("go").stop_reason == "empty"

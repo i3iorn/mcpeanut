@@ -36,6 +36,7 @@ _INTERACTIVE_SECTION = _loader.section(_RAW, "interactive")
 _DISPLAY = _loader.section(_RAW, "display")
 _LOGGING_SECTION = _loader.section(_RAW, "logging")
 _DAEMON_SECTION = _loader.section(_RAW, "daemon")
+_PROMPTS = _loader.section(_RAW, "prompts")
 
 _SECTION_NAMES = {
     "_LLM": "llm",
@@ -46,6 +47,7 @@ _SECTION_NAMES = {
     "_DISPLAY": "display",
     "_LOGGING_SECTION": "logging",
     "_DAEMON_SECTION": "daemon",
+    "_PROMPTS": "prompts",
 }
 
 _SUBSECTION_NAMES = {
@@ -58,6 +60,12 @@ _SUBSECTION_NAMES = {
 
 def _require(section: dict[str, Any], key: str, section_name: str) -> Any:
     return _loader.require(section, key, section_name=section_name)
+
+
+def get_prompt(name: str) -> str:
+    """Return one versioned orchestration prompt from mcpeanut.yaml."""
+
+    return str(_require(_PROMPTS, name, "prompts")).strip()
 
 
 def _refresh_section(current: dict[str, Any], new_section: dict[str, Any]) -> None:

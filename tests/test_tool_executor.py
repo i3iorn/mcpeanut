@@ -143,3 +143,17 @@ def test_from_mcp_reads_readonly_annotation():
     assert tool.read_only is True
     assert ToolDefinition.from_dict(tool.to_dict()).read_only is True
     assert ToolDefinition.from_dict(tool_def("x").to_dict()).read_only is False
+
+
+def test_truncation_keeps_head_and_tail_and_respects_limit():
+    registry = ToolRegistry([tool_def("big")])
+    body = "HEAD" + ("x" * 2000) + "TAIL"
+    mcp = FakeMCP(results={"big": text_result(body)})
+    executor = ToolExecutor(mcp=mcp, registry=registry)
+    result = executor.execute(ToolCall(name="big", arguments={}), max_result_chars=300)
+    assert result.metadata.get("truncated") is True
+    assert result.metadata.get("original_length") == len(body)
+    assert len(result.text) <= 300
+    assert result.text.startswith("HEAD")
+    assert "TAIL" in result.text
+    assert "Result truncated" in result.text

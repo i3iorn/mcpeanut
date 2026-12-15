@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from peanut_tools import ToolExecutor, ToolRegistry
-from ..config import DEFAULT_PROVIDER, OrchestrationConfig
+from ..config import DEFAULT_PROVIDER, MAX_TOOL_RESULT_CHARS, OrchestrationConfig
 from peanut_logging import get_logger, run_context
 from peanut_mcp import MCPServerManager
 from mcpeanut.console.output import output
@@ -109,6 +109,7 @@ class Orchestrator:
         self.executor = ToolExecutor(
             mcp=mcp,
             registry=tools,
+            max_result_chars=MAX_TOOL_RESULT_CHARS,
         )
 
         self.lessons: LessonStore | None = None

@@ -50,6 +50,8 @@ class ToolExecutor:
     def execute(
         self,
         call: ToolCall,
+        *,
+        max_result_chars: int | None = None,
     ) -> MCPToolResult:
         """Execute a tool call."""
 
@@ -120,7 +122,8 @@ class ToolExecutor:
                 self.mcp.call_tool(
                     call.name,
                     call.arguments,
-                )
+                ),
+                max_result_chars=max_result_chars,
             )
 
             if result.is_error:
@@ -171,35 +174,63 @@ class ToolExecutor:
     def _truncate(
         self,
         result: MCPToolResult,
+        *,
+        max_result_chars: int | None = None,
     ) -> MCPToolResult:
         """
         Cap a successful tool result's text so one oversized
         output (a huge file read, a broad search) can't blow
-        past the model's context budget. Applied uniformly here
-        rather than per-tool, so no tool implementation needs to
-        reimplement this policy.
+        past the model's context budget. Keeps both head and tail
+        so trailing errors/summaries are not lost with a pure prefix
+        cut. Applied uniformly here rather than per-tool, so no tool
+        implementation needs to reimplement this policy.
         """
 
         if result.is_error:
             return result
 
-        text = result.text
-
-        if len(text) <= self.max_result_chars:
-            return result
-
-        truncated_text = text[: self.max_result_chars]
-
-        _logger.debug(
-            "Truncated tool result: %d -> %d chars (max_result_chars=%d)",
-            len(text), len(truncated_text), self.max_result_chars,
+        limit = (
+            int(max_result_chars)
+            if max_result_chars is not None and int(max_result_chars) > 0
+            else self.max_result_chars
         )
 
+        text = result.text
+
+        if len(text) <= limit:
+            return result
+
+        head_chars = max(1, int(limit * 0.6))
+        tail_chars = max(0, limit - head_chars)
         notice = (
-            f"\n\n[Result truncated: {len(text):,} characters "
-            f"exceeded the {self.max_result_chars:,}-character "
-            "limit. Narrow your request (e.g. a smaller range, "
-            "tighter filter, or pagination) for the rest.]"
+            f"\n\n[Result truncated: {len(text):,} characters exceeded the "
+            f"{limit:,}-character limit; middle omitted. Narrow your request "
+            "(e.g. a smaller range, tighter filter, or pagination) for the "
+            "rest.]\n\n"
+        )
+        # If the whole output cannot fit with the notice, keep a proportional
+        # head+tail rather than exceeding the requested limit drastically.
+        content_budget = max(1, limit - len(notice))
+        head_chars = max(1, int(content_budget * 0.6))
+        tail_chars = max(0, content_budget - head_chars)
+        truncated_text = (
+            text[:head_chars]
+            + notice
+            + (text[-tail_chars:] if tail_chars else "")
+        )
+        if len(truncated_text) > limit:
+            marker = "\n...[truncated]..."
+            keep = max(0, limit - len(marker))
+            truncated_text = (
+                text[:keep] + marker if keep > 0 else text[:limit]
+            )
+            truncated_text = truncated_text[:limit]
+
+        _logger.debug(
+            "Truncated tool result: %d -> %d chars (limit=%d)",
+            len(text),
+            len(truncated_text),
+            limit,
         )
 
         return dataclasses.replace(
@@ -207,7 +238,7 @@ class ToolExecutor:
             content=[
                 {
                     "type": "text",
-                    "text": truncated_text + notice,
+                    "text": truncated_text,
                 }
             ],
             metadata={

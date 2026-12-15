@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -141,6 +142,22 @@ class Conversation:
 
         return tuple(self._messages)
 
+    @property
+    def estimated_tokens(self) -> int:
+        return _estimate_tokens(self._messages)
+
+    def trim_for_request(self, *, extra_tokens: int = 0) -> int:
+        """Trim history so messages + system/tool overhead fit the budget.
+
+        Token accounting used to consider only message content; system
+        prompt context and offered tool schemas also consume the same
+        window. Returns the number of messages removed.
+        """
+
+        before = len(self._messages)
+        self._enforce_message_limit(extra_tokens=max(0, int(extra_tokens)))
+        return before - len(self._messages)
+
     def add_message(self, message: ConversationMessage) -> None:
         """Append a validated message to the conversation."""
 
@@ -246,7 +263,7 @@ class Conversation:
             },
         )
 
-    def _enforce_message_limit(self) -> None:
+    def _enforce_message_limit(self, extra_tokens: int = 0) -> None:
         """Keep the conversation within its configured budgets.
 
         The oldest complete turn (or, inside a single long tool-using
@@ -263,7 +280,8 @@ class Conversation:
             over_count = len(self._messages) > self.limits.max_messages
             over_tokens = (
                 self.limits.max_tokens is not None
-                and _estimate_tokens(self._messages) > self.limits.max_tokens
+                and _estimate_tokens(self._messages) + extra_tokens
+                > self.limits.max_tokens
             )
             if not (over_count or over_tokens):
                 break
@@ -336,6 +354,34 @@ def _turn_groups(messages: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     if current:
         groups.append(current)
     return groups
+
+
+def estimate_text_tokens(text: str) -> int:
+    """Cheap provider-agnostic token estimate for arbitrary text (~4 chars/token)."""
+
+    if not text:
+        return 0
+    return len(str(text)) // 4 + 4
+
+
+def estimate_tool_schema_tokens(tools: Sequence[Any]) -> int:
+    """Estimate tokens consumed by offered tool definitions.
+
+    Tool schemas are sent with every request even though they are not
+    conversation messages; ignoring them made small-window models
+    overflow before history trimming reacted.
+    """
+
+    total = 0
+    for tool in tools or ():
+        to_dict = getattr(tool, "to_dict", None)
+        payload = to_dict() if callable(to_dict) else tool
+        try:
+            text = json.dumps(payload, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            text = repr(payload)
+        total += estimate_text_tokens(text)
+    return total
 
 
 def _estimate_tokens(messages: list[dict[str, Any]]) -> int:

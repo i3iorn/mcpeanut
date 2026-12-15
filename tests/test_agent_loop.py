@@ -381,3 +381,54 @@ def test_result_stop_reason_for_normal_and_empty_runs():
 
     agent, _, _ = build_agent([FakeMessage(content="")], max_iterations=1)
     assert agent.run_result("go").stop_reason == "empty"
+
+
+def test_tool_runner_scales_result_truncation_to_conversation_budget():
+    from mcpeanut.agent.conversation import Conversation, ConversationLimits
+    from mcpeanut.agent.tool_runner import ToolRunner
+    from peanut_core.messages import NeutralToolCall
+
+    conversation = Conversation(
+        limits=ConversationLimits(max_messages=100, max_tokens=1000)
+    )
+    conversation.add_user("read it")
+    call = NeutralToolCall(id="c1", name="big", arguments={})
+    response = FakeMessage(tool_calls=(call,))
+    mcp = FakeMCP(results={"big": text_result("z" * 6000)})
+    registry = ToolRegistry([tool_def("big")])
+    executor = ToolExecutor(mcp=mcp, registry=registry)
+    runner = ToolRunner(executor)
+
+    runner.run_tool_calls(response, conversation)
+
+    tool_message = next(m for m in conversation.messages if m["role"] == "tool")
+    assert len(tool_message["content"]) <= 1600
+    assert "Result truncated" in tool_message["content"]
+
+
+def test_agent_ask_model_trims_history_for_system_and_tool_schema_tokens():
+    from types import SimpleNamespace
+    from peanut_tools import ToolDefinition
+
+    provider = FakeProvider([FakeMessage(content="ok")])
+    provider.config = SimpleNamespace(
+        context_length=2000, max_output_tokens=200
+    )
+    big_tool = ToolDefinition(
+        name="big_schema",
+        description="d" * 2000,
+        input_schema={"type": "object", "properties": {}},
+    )
+    registry = ToolRegistry([big_tool])
+    executor = ToolExecutor(mcp=FakeMCP(), registry=registry)
+    agent = Agent(provider=provider, executor=executor)
+    for i in range(12):
+        agent.conversation.add_user(f"q{i} " + "q" * 200)
+        agent.conversation.add_assistant(f"a{i} " + "a" * 200)
+    before = len(agent.conversation.messages)
+
+    agent._ask_model()
+
+    assert len(provider.calls[0].messages) < before
+    # Provider received the trimmed list, not the pre-trim snapshot.
+    assert len(provider.calls[0].messages) == len(agent.conversation.messages)

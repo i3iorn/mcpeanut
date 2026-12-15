@@ -74,7 +74,10 @@ class ToolRunner:
                 },
             )
 
-            result = self._execute_tool(tool_call)
+            result = self._execute_tool(
+                tool_call,
+                max_result_chars=self._result_char_budget(conversation),
+            )
 
             # The id ties this result back to the call above, so a
             # turn requesting several tools stays unambiguous.
@@ -92,7 +95,31 @@ class ToolRunner:
                 name=raw_call.name,
             )
 
-    def _execute_tool(self, tool_call: ToolCall) -> MCPToolResult:
+    def _result_char_budget(self, conversation: Conversation) -> int | None:
+        """Scale one tool result to the conversation's token budget.
+
+        Large models keep the executor's full cap; small-window models
+        get a result budget proportional to inputs left after the
+        output reserve.
+        """
+
+        max_tokens = getattr(conversation.limits, "max_tokens", None)
+        executor_cap = getattr(self.executor, "max_result_chars", None)
+        if not isinstance(max_tokens, int) or max_tokens <= 0:
+            return executor_cap if isinstance(executor_cap, int) else None
+        # Give one tool result at most ~35% of the input-token budget,
+        # converted with the same conservative 4 chars/token heuristic.
+        budget = max(400, int(max_tokens * 4 * 0.35))
+        if isinstance(executor_cap, int) and executor_cap > 0:
+            budget = min(budget, executor_cap)
+        return budget
+
+    def _execute_tool(
+        self,
+        tool_call: ToolCall,
+        *,
+        max_result_chars: int | None = None,
+    ) -> MCPToolResult:
         """Execute one tool call, wrapping failures as results.
 
         ToolExecutor.execute already handles expected tool failures
@@ -113,7 +140,12 @@ class ToolRunner:
         )
 
         try:
-            result = self.executor.execute(tool_call)
+            if max_result_chars is not None:
+                result = self.executor.execute(
+                    tool_call, max_result_chars=max_result_chars
+                )
+            else:
+                result = self.executor.execute(tool_call)
         except Exception as exc:
             _logger.exception(
                 "Tool raised unexpected exception.",

@@ -202,3 +202,36 @@ def test_truncation_by_token_budget_drops_whole_exchanges():
     assert messages[0]["role"] == "user"
     if len(messages) > 1:
         assert messages[1]["role"] != "tool"
+
+
+def test_estimate_helpers_cover_system_text_and_tool_schemas():
+    from mcpeanut.agent.conversation import (
+        estimate_text_tokens,
+        estimate_tool_schema_tokens,
+    )
+    from peanut_tools import ToolDefinition
+
+    assert estimate_text_tokens("") == 0
+    assert estimate_text_tokens("x" * 400) > 50
+    tool = ToolDefinition(
+        name="search",
+        description="Find records by query.",
+        input_schema={"type": "object", "properties": {"q": {"type": "string"}}},
+    )
+    tokens = estimate_tool_schema_tokens((tool,))
+    assert tokens > 0
+    assert estimate_tool_schema_tokens(()) == 0
+
+
+def test_trim_for_request_accounts_for_extra_system_and_tool_tokens():
+    conversation = Conversation(
+        limits=ConversationLimits(max_messages=100, max_tokens=500)
+    )
+    for i in range(6):
+        conversation.add_user(f"question {i} " + ("q" * 120))
+        conversation.add_assistant(f"answer {i} " + ("a" * 120))
+    assert conversation.estimated_tokens > 300
+
+    removed = conversation.trim_for_request(extra_tokens=420)
+    assert removed > 0
+    assert conversation.estimated_tokens + 420 <= 500 or len(conversation.messages) <= 1

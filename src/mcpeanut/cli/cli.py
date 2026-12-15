@@ -26,7 +26,7 @@ from mcpeanut.console.output import MAX_VERBOSITY, output
 from peanut_providers import available_providers, create_provider, ModelSettings
 from peanut_core.stop import StopRequest, StopRequested
 from peanut_tools import ToolRegistry, ToolExecutor
-from ..config import CLI_COLUMNS, DEFAULT_MODEL, DEFAULT_PROVIDER, MIN_COLUMNS, get_user_setting
+from ..config import CLI_COLUMNS, DEFAULT_MODEL, DEFAULT_PROVIDER, MAX_TOOL_RESULT_CHARS, MIN_COLUMNS, get_user_setting
 from mcpeanut.feedback import FileFeedbackSink
 from mcpeanut.internal_tools import InternalState, register_system_info_tools
 from peanut_logging import configure_app_logging, get_logger
@@ -427,6 +427,7 @@ def main() -> int:
         executor = ToolExecutor(
             mcp=mcp,
             registry=tools,
+            max_result_chars=MAX_TOOL_RESULT_CHARS,
         )
 
         # ----------------------------------------------------

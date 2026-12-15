@@ -10,7 +10,12 @@ from peanut_core.stop import StopRequest, StopRequested
 from peanut_tools import ToolExecutor
 from peanut_providers import ProviderMessage, ProviderClient
 from .config import AgentConfig
-from .conversation import Conversation, ConversationLimits
+from .conversation import (
+    Conversation,
+    ConversationLimits,
+    estimate_text_tokens,
+    estimate_tool_schema_tokens,
+)
 from .loop import AgentLoop, AgentResult
 from .tool_runner import ToolRunner
 from mcpeanut.config import DEFAULT_MAX_MESSAGES
@@ -280,12 +285,30 @@ class Agent:
         spinner: object | None = None,
         tools: tuple | None = None,
     ) -> ProviderMessage:
-        self._log_model_request()
         offered = self.get_registered_tools() if tools is None else tools
+        system_prompt = self.conversation.system_prompt
+        # System prompt context and offered tool schemas consume the
+        # same window as messages; account for them before asking the
+        # provider so trimming cannot be surprised by an overflow.
+        extra_tokens = estimate_text_tokens(system_prompt) + (
+            estimate_tool_schema_tokens(offered)
+        )
+        removed = self.conversation.trim_for_request(extra_tokens=extra_tokens)
+        if removed:
+            _logger.info(
+                "Trimmed conversation for request budget.",
+                extra={
+                    "event": "agent_request_budget_trim",
+                    "removed_messages": removed,
+                    "extra_tokens": extra_tokens,
+                    "remaining_tokens": self.conversation.estimated_tokens,
+                },
+            )
+        self._log_model_request()
         response = self.provider.chat(
             messages=self.conversation.messages,
             tools=offered,
-            system=self.conversation.system_prompt,
+            system=system_prompt,
         )
         self._log_model_reply(response)
         return response
@@ -315,7 +338,10 @@ def _conversation_limits(provider: object) -> ConversationLimits:
     max_tokens = None
     if isinstance(context_length, int) and context_length > 0:
         reserve = max_output_tokens if isinstance(max_output_tokens, int) else 0
-        max_tokens = max(256, context_length - max(0, reserve))
+        safety_margin = max(32, int(context_length * 0.05))
+        max_tokens = max(
+            256, context_length - max(0, reserve) - safety_margin
+        )
 
     return ConversationLimits(
         max_messages=DEFAULT_MAX_MESSAGES,

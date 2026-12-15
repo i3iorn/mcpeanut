@@ -24,7 +24,7 @@ from peanut_tools import ToolExecutor, ToolRegistry
 
 from mcpeanut.agent import AgentConfig
 from mcpeanut.coding import CodingEngine, NullPatchHandler, TaskStateStore
-from mcpeanut.config import get_user_setting, load_server_configs
+from mcpeanut.config import MAX_TOOL_RESULT_CHARS, get_user_setting, load_server_configs
 from mcpeanut.daemon.alerts import DEFAULT_NTFY_SERVER, DisturbanceAlerter
 from mcpeanut.daemon.disturbance import DisturbanceService
 from mcpeanut.daemon.patch_handler import build_patch_handler
@@ -126,7 +126,11 @@ def build_services(
         mcp.load_servers(server_configs)
         mcp.start()
         tools = ToolRegistry.from_mcp(mcp.list_tools())
-        tool_executor = ToolExecutor(mcp=mcp, registry=tools)
+        tool_executor = ToolExecutor(
+            mcp=mcp,
+            registry=tools,
+            max_result_chars=MAX_TOOL_RESULT_CHARS,
+        )
 
     # LLM provider + patch handler (plan-only fallback)
     patch_handler = NullPatchHandler()
